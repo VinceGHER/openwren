@@ -91,6 +91,14 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
+      # SignPath reads this run's jobs and artifacts to check where a file came from.
+      actions: read
+    env:
+      SIGNPATH_ORGANIZATION_ID: 1d8f6b1b-0897-48a8-851a-a2bf4fa0d24b
+      SIGNPATH_PROJECT: openwren
+      # The repository variable SIGNPATH_POLICY names the SignPath signing policy
+      # ("release-signing"). While it is not set, the build is not signed.
+      SIGNPATH_POLICY: ${{ vars.SIGNPATH_POLICY }}
     # The build must run in PowerShell: under Bash, "perl" is Git's cut-down Perl,
     # which cannot configure the OpenSSL that the encrypted database builds.
     steps:
@@ -117,16 +125,101 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm tauri build --bundles nsis -- --locked
+      # The app and its installer are signed one after the other: SignPath cannot
+      # open an installer to sign the app inside it. So: build the app, sign it,
+      # wrap it in the installer, sign the installer. The SignPath token is given
+      # to the two signing steps only, never to the build.
+      - run: pnpm tauri build --no-bundle -- --locked
         env:
           # The public ID of OpenWren\'s app registration at Microsoft, for Outlook sign-in. Not a secret.
           OPENWREN_MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+
+      # SignPath only signs files that GitHub holds as an artifact of this run.
+      - name: Upload the unsigned app
+        if: env.SIGNPATH_POLICY != ''
+        id: unsigned-app
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-windows-app
+          path: src-tauri/target/release/openwren.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      # With the release policy, this waits until the request is approved in SignPath.
+      - name: Sign the app
+        if: env.SIGNPATH_POLICY != ''
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-app
+
+      - name: Put the signed app back
+        if: env.SIGNPATH_POLICY != ''
+        run: Copy-Item signed-app/openwren.exe src-tauri/target/release/openwren.exe -Force
+
+      # --no-binary-patching: the bundler would otherwise rewrite the app and
+      # break the signature it just received.
+      - run: pnpm tauri bundle --bundles nsis --no-binary-patching
+
+      - name: Upload the unsigned installer
+        if: env.SIGNPATH_POLICY != ''
+        id: unsigned-installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-windows-installer
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the installer
+        if: env.SIGNPATH_POLICY != ''
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-installer
+
+      # Installs the result and looks at both files. The release certificate must
+      # be one Windows trusts; with any other policy only "no signature" and
+      # "file changed after signing" stop the release.
+      - name: Check both signatures
+        if: env.SIGNPATH_POLICY != ''
+        run: |
+          $installer = (Get-ChildItem signed-installer/*-setup.exe).FullName
+          Start-Process $installer -ArgumentList '/S' -Wait
+          $app = Join-Path $env:LOCALAPPDATA 'openwren\openwren.exe'
+          if (-not (Test-Path $app)) { throw "The installed app was not found at $app" }
+          foreach ($file in $installer, $app) {
+            $signature = Get-AuthenticodeSignature $file
+            Write-Host "$file`n  status: $($signature.Status)`n  signer: $($signature.SignerCertificate.Subject)"
+            if ($null -eq $signature.SignerCertificate -or $signature.Status -in 'NotSigned', 'HashMismatch') {
+              throw "$file is not correctly signed: $($signature.Status)"
+            }
+            if ($env:SIGNPATH_POLICY -eq 'release-signing' -and $signature.Status -ne 'Valid') {
+              throw "$file is signed, but Windows does not trust the signature: $($signature.Status)"
+            }
+          }
 
       - name: Collect the installer
         shell: bash
         run: |
           mkdir release
-          cp src-tauri/target/release/bundle/nsis/*-setup.exe release/
+          if [ -n "$SIGNPATH_POLICY" ]; then
+            cp signed-installer/*-setup.exe release/
+          else
+            cp src-tauri/target/release/bundle/nsis/*-setup.exe release/
+          fi
           cd release
           sha256sum -- *.exe > SHA256SUMS.windows
           cat SHA256SUMS.windows

@@ -75,6 +75,27 @@ gh variable set GPG_KEY_ID --body <FINGERPRINT>
 gh variable set R2_BUCKET --body <bucket-name>
 ```
 
+### 4. Windows signing (SignPath)
+
+The Windows app and its installer are signed by [SignPath](https://signpath.io), which holds the certificate. SignPath cannot open an installer to sign the app inside it, so the Windows build signs in two requests: it builds the app, has it signed, wraps it in the installer (`tauri bundle --no-binary-patching`, so the bundler does not rewrite the signed app), and has the installer signed.
+
+In SignPath, project `openwren`:
+
+1. The trusted build system "GitHub.com" is linked to the project, and the [SignPath GitHub App](https://github.com/apps/signpath) is installed on the repository. Without the app every request is refused.
+2. The default artifact configuration takes a zip (GitHub uploads build artifacts as zips) and signs every `.exe` in it.
+3. A CI user is a submitter on the signing policies `test-signing` and `release-signing`.
+
+In GitHub:
+
+| Kind | Name | Value |
+|---|---|---|
+| Secret | `SIGNPATH_API_TOKEN` | API token of the SignPath CI user |
+| Variable | `SIGNPATH_POLICY` | `release-signing`. While it is not set, releases are built unsigned |
+
+`release-signing` asks for an approval for each request. During a release, approve two requests in SignPath (Signing Requests): first the app, a few minutes later the installer. The build waits one hour for each.
+
+The manual workflow `desktop.yml` always signs with `test-signing`, whose certificate Windows does not trust. Use it to try a change to the signing steps without cutting a release.
+
 ## Cutting a release
 
 1. Set the new version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, and commit. The workflow stops if the tag and the version in `tauri.conf.json` differ.

@@ -61,7 +61,7 @@ jobs:
     env:
       SIGNPATH_ORGANIZATION_ID: 1d8f6b1b-0897-48a8-851a-a2bf4fa0d24b
       SIGNPATH_PROJECT: openwren
-      # The test certificate. Releases use "release-signing".
+      # Always the test certificate. Releases are signed in release.yml.
       SIGNPATH_POLICY: test-signing
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
