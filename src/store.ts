@@ -79,6 +79,8 @@ interface State {
   /** Drafts saved on this computer, newest first. */
   drafts: StoredDraft[];
   dialog: "add-account" | "settings" | null;
+  /** The account the account form is changing, or null when it is adding one. */
+  editingAccount: Account | null;
   /** True while the first-run welcome screens are showing. */
   welcome: boolean;
   /** The message whose source (headers and raw text) is being inspected, if any. */
@@ -149,6 +151,10 @@ interface State {
   /** Ask the sender of the open mailing to stop writing. */
   unsubscribe: () => Promise<void>;
   setDialog: (dialog: State["dialog"], page?: SettingsPage) => void;
+  /** Open the account form on an account to change it, or on nothing to add one. */
+  openAccountForm: (account: Account | null) => void;
+  /** Close it, back to Settings when an account was being changed. */
+  closeAccountForm: () => void;
   showSource: (id: number | null) => void;
   setWelcome: (on: boolean) => void;
   showToast: (text: string, action?: Toast["action"], sendsAt?: number) => void;
@@ -336,6 +342,7 @@ export const useStore = create<State>((set, get) => {
     draft: null,
     drafts: [],
     dialog: null,
+    editingAccount: null,
     sourceOf: null,
     welcome: false,
     settingsPage: "accounts",
@@ -784,7 +791,13 @@ export const useStore = create<State>((set, get) => {
     showSource: (sourceOf) => set({ sourceOf }),
     setWelcome: (welcome) => set({ welcome, dialog: null }),
 
-    setDialog: (dialog, page) => set((s) => ({ dialog, settingsPage: page ?? s.settingsPage })),
+    // Plain "add-account" always adds; the form is filled from an account only through openAccountForm.
+    setDialog: (dialog, page) => set((s) => ({ dialog, settingsPage: page ?? s.settingsPage, editingAccount: null })),
+
+    openAccountForm: (account) => set({ editingAccount: account, dialog: "add-account" }),
+
+    // Changing an account is done from Settings, so it goes back there; adding one ends in the mail.
+    closeAccountForm: () => set((s) => ({ editingAccount: null, dialog: s.editingAccount ? "settings" : null, settingsPage: s.editingAccount ? "accounts" : s.settingsPage })),
 
     showToast: (text, action, sendsAt) => {
       clearTimeout(toastTimer);

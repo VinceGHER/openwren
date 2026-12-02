@@ -14,7 +14,7 @@ pub enum Security {
 }
 
 /// How to reach one server (IMAP or SMTP).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerSettings {
     pub host: String,
@@ -57,7 +57,7 @@ impl ServerSettings {
 pub type ImapSettings = ServerSettings;
 
 /// What is stored in `accounts.settings`: IMAP for incoming mail, SMTP for outgoing mail.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountSettings {
     #[serde(default)]
@@ -95,6 +95,23 @@ impl Provider {
 pub struct NewAccount {
     pub address: String,
     pub display_name: String,
+    pub password: String,
+    #[serde(default)]
+    pub imap: Option<ServerSettings>,
+    #[serde(default)]
+    pub smtp: Option<ServerSettings>,
+}
+
+/// An account as the settings form sends it back after an edit. An empty password
+/// keeps the saved one, so a name or server change needs no password.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountUpdate {
+    pub address: String,
+    pub display_name: String,
+    /// The revision of the account when the form was opened; an edit from an older one is refused.
+    pub rev: u64,
+    #[serde(default)]
     pub password: String,
     #[serde(default)]
     pub imap: Option<ServerSettings>,
@@ -204,6 +221,15 @@ pub struct Account {
     pub kind: String,
     /// The mail server whose sender checks this account trusts; None until enough mail has been seen.
     pub auth_server: Option<String>,
+    /// True when the account signs in in the browser, so its address and servers are the provider's.
+    pub oauth: bool,
+    /// The servers it uses, as the form that edits it shows them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imap: Option<ServerSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smtp: Option<ServerSettings>,
+    /// Moves on with every written edit, so a form that went out of date can be refused.
+    pub rev: u64,
 }
 
 #[derive(Debug, Serialize)]

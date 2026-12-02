@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An account can be changed in Settings, Accounts: the pencil beside it opens the same form that added it, filled in. Its name, password and servers can be corrected there, and its mail, folders and place in the list stay. The address and the incoming server belong to the mailbox, so they can only be corrected before mail has arrived; a Google or Microsoft account keeps the address it signed in with, and the form says so.
 - Outlook accounts can be added: choose Outlook in "Add account" and sign in with Microsoft in your browser. This is for Outlook.com, Hotmail, Live and Microsoft 365 addresses, which accept no password for mail. Work and school accounts may need their administrator's approval first.
 - Typing a Microsoft address on the IMAP tab points to the Outlook sign-in.
 - An account whose saved browser sign-in was cancelled now says so, and asks you to remove and add it again.

@@ -10,8 +10,15 @@ export interface Account {
   address: string;
   displayName: string;
   kind: AccountKind;
+  /** Moves on with every written edit, so a form that went out of date can be refused. */
+  rev: number;
   /** The mail server whose sender checks this account trusts; null until enough mail has been seen. */
   authServer: string | null;
+  /** True when it signs in in the browser, so its address and servers are the provider's. */
+  oauth?: boolean;
+  /** The servers it uses; the form that edits an account fills itself from them. */
+  imap?: ServerSettings;
+  smtp?: ServerSettings;
 }
 
 export type FolderRole = "inbox" | "drafts" | "sent" | "trash" | "junk" | "archive" | "custom";
@@ -99,6 +106,17 @@ export interface ServerSettings {
 export interface NewAccount {
   address: string;
   displayName: string;
+  password: string;
+  imap: ServerSettings | null;
+  smtp: ServerSettings | null;
+}
+
+/** An account changed in the settings form. An empty password keeps the saved one. */
+export interface AccountUpdate {
+  address: string;
+  displayName: string;
+  /** The revision the account had when the form was opened. */
+  rev: number;
   password: string;
   imap: ServerSettings | null;
   smtp: ServerSettings | null;

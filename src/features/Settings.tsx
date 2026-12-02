@@ -1,4 +1,4 @@
-import { IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPencil, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import logo from "../../src-tauri/icons/128x128.png";
 import { backend, errorText } from "../backend";
@@ -56,7 +56,7 @@ function Accounts() {
   const accounts = useStore((s) => s.accounts);
   const progress = useStore((s) => s.progress);
   const settings = useStore((s) => s.settings);
-  const { setSetting, setDialog, refresh } = useStore.getState();
+  const { setSetting, openAccountForm, refresh } = useStore.getState();
   const [confirm, setConfirm] = useState<number | null>(null);
   const [error, setError] = useState("");
 
@@ -170,19 +170,24 @@ function Accounts() {
               </Button>
             </>
           ) : (
-            <IconButton label={`Remove ${a.address}`} onClick={() => setConfirm(a.id)}>
-              <IconTrash size={18} />
-            </IconButton>
+            <>
+              <IconButton label={`Change ${a.address}`} onClick={() => openAccountForm(a)}>
+                <IconPencil size={18} />
+              </IconButton>
+              <IconButton label={`Remove ${a.address}`} onClick={() => setConfirm(a.id)}>
+                <IconTrash size={18} />
+              </IconButton>
+            </>
           )}
         </div>
       ))}
       {accounts.length === 0 && <p className="mb-2 text-ink2">No accounts yet.</p>}
-      <Button variant="primary" onClick={() => setDialog("add-account")}>
+      <Button variant="primary" onClick={() => openAccountForm(null)}>
         Add account
       </Button>
       <p className="mt-2 text-xs text-ink3">
         {accounts.length > 1 && `Drag an account by its dots to change the order here and in the folder list. In "All inboxes", new mail is written from the first account. `}
-        Removing an account deletes its local copy and saved password. Nothing changes on the mail server.
+        The pencil beside an account changes its name, address, password and servers. Removing an account deletes its local copy and saved password. Nothing changes on the mail server.
       </p>
       <Problem text={error} />
 

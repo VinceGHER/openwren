@@ -8,9 +8,9 @@ import type { Backend } from "./index";
  */
 
 const accounts: Account[] = [
-  { id: 1, address: "katy@gmail.com", displayName: "Katy Reid", kind: "gmail", authServer: "mx.example.com" },
-  { id: 2, address: "katy@work.com", displayName: "Katy Reid", kind: "imap", authServer: "mx.example.com" },
-  { id: 3, address: "katy@oldmail.net", displayName: "Katy Reid", kind: "imap", authServer: "mx.example.com" },
+  { id: 1, address: "katy@gmail.com", displayName: "Katy Reid", kind: "gmail", rev: 0, authServer: "mx.example.com" },
+  { id: 2, address: "katy@work.com", displayName: "Katy Reid", kind: "imap", rev: 0, authServer: "mx.example.com" },
+  { id: 3, address: "katy@oldmail.net", displayName: "Katy Reid", kind: "imap", rev: 0, authServer: "mx.example.com" },
 ];
 
 const roles: [FolderRole, string][] = [
@@ -274,6 +274,9 @@ export const sampleBackend: Backend = {
   listAccounts: async () => [...accounts],
   addAccount: async () => {
     throw desktopOnly("Adding accounts");
+  },
+  updateAccount: async () => {
+    throw desktopOnly("Editing accounts");
   },
   oauthSignIn: async () => {
     throw desktopOnly("Browser sign-in");
