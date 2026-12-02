@@ -17,7 +17,7 @@ pub mod store;
 pub mod sync;
 pub mod updates;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -97,6 +97,11 @@ const BODIES_PER_ROUND: u32 = 400;
 /// Sender checks re-read between two header syncs.
 const HEADER_INFO_PER_ROUND: u32 = 4000;
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Waits between attempts after syncs failed. A wrong password must not be tried
+/// thousands of times a day: mail servers count failed sign-ins.
+const RETRY_DELAYS: [Duration; 4] = [Duration::from_secs(30), Duration::from_secs(2 * 60), Duration::from_secs(10 * 60), Duration::from_secs(60 * 60)];
+/// Failures in a row before the account is left alone until the user asks again.
+const GIVE_UP_AFTER: u32 = 5;
 const IDLE_FOR: Duration = Duration::from_secs(20 * 60);
 const POLL_EVERY: Duration = Duration::from_secs(120);
 
@@ -129,6 +134,27 @@ impl Reconnects {
     }
 }
 
+/// Accounts whose owner asked for another attempt now: "Check now" in Settings, "Try again"
+/// in the sync popup, or "Sync now". A wake for queued work, such as a draft save, is not an
+/// ask: it must not shorten a backoff or end a pause.
+#[derive(Default)]
+struct Retries(Mutex<HashSet<i64>>);
+
+impl Retries {
+    fn want(&self, account_id: i64) {
+        self.0.lock().unwrap().insert(account_id);
+    }
+
+    /// True when another attempt was asked for; the ask is used up.
+    fn take(&self, account_id: i64) -> bool {
+        self.0.lock().unwrap().remove(&account_id)
+    }
+
+    fn forget(&self, account_id: i64) {
+        self.take(account_id);
+    }
+}
+
 pub struct AppState {
     db: Db,
     /// One spare connection per account for things the user is waiting on
@@ -138,6 +164,8 @@ pub struct AppState {
     wakers: Mutex<HashMap<i64, Arc<Notify>>>,
     /// Sign-in changes, so a connection opened before one is replaced.
     reconnects: Reconnects,
+    /// Attempts the user asked for, so a backoff can tell them from a wake for queued work.
+    retries: Retries,
     /// Wakes the outbox worker when something is queued.
     outbox_wake: Notify,
     /// True once the tray icon exists, so the window may hide there instead of quitting.
@@ -366,7 +394,7 @@ async fn wait_for_news(mut session: Session, wake: &Notify) -> Result<Session> {
 }
 
 /// One connection's worth of syncing. Returns only on error.
-async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify) -> Result<()> {
+async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify, failures: &mut u32) -> Result<()> {
     let state = app.state::<AppState>();
     let notifier = UiNotifier(app.clone());
     let opened_with = state.reconnects.count(account_id);
@@ -390,6 +418,11 @@ async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify) -> Result<()
         let days: i64 = db::get_setting(&db::lock(&state.db), "body_days")?.and_then(|v| v.parse().ok()).unwrap_or(0);
         let not_older_than = if days > 0 { now() - days * 86_400 } else { 0 };
         let left = sync::sync_bodies(&state.db, &mut session, account_id, BODIES_PER_ROUND, not_older_than, &notifier).await?;
+        // A pass that got this far means the connection works: what failed before it is
+        // history, and the next failure starts a new count. It also answers any "try now":
+        // a request left behind would otherwise skip a later backoff.
+        *failures = 0;
+        state.retries.take(account_id);
         if left > 0 || unread_headers > 0 {
             continue;
         }
@@ -398,18 +431,81 @@ async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify) -> Result<()
     }
 }
 
+/// Wait this long after that many failed syncs in a row, or None when OpenWren stops
+/// trying until the user asks. The longest wait is repeated, so a longer outage costs
+/// only an attempt an hour.
+fn after_failure(failures: u32) -> Option<Duration> {
+    if failures >= GIVE_UP_AFTER {
+        return None;
+    }
+    Some(RETRY_DELAYS[(failures.saturating_sub(1) as usize).min(RETRY_DELAYS.len() - 1)])
+}
+
+/// Why a failed account's wait is over.
+enum Wake {
+    /// The time to wait passed.
+    TimeUp,
+    /// The user asked for another attempt, or the sign-in changed.
+    Asked,
+}
+
+/// Wait before another attempt on a failed account. Wakes that only mean "there is queued work"
+/// — a draft saved, an undo window over — do not count as asking to try again.
+async fn wait_for_attempt(retries: &Retries, reconnects: &Reconnects, account_id: i64, wake: &Notify, wait: Option<Duration>, sign_in: u64) -> Wake {
+    let deadline = wait.map(|wait| tokio::time::Instant::now() + wait);
+    loop {
+        if retries.take(account_id) || !reconnects.currently(account_id, sign_in) {
+            return Wake::Asked;
+        }
+        let timer = async {
+            match deadline {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        tokio::select! {
+            _ = timer => return Wake::TimeUp,
+            _ = wake.notified() => {}
+        }
+    }
+}
+
 fn spawn_account(app: AppHandle, account_id: i64) {
     let wake = Arc::new(Notify::new());
     app.state::<AppState>().wakers.lock().unwrap().insert(account_id, wake.clone());
     tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        // An account that takes over the id of a removed one starts without its ask.
+        state.retries.forget(account_id);
+        let mut failures = 0u32;
         loop {
-            if !db::account_exists(&db::lock(&app.state::<AppState>().db), account_id).unwrap_or(false) {
+            if !db::account_exists(&db::lock(&state.db), account_id).unwrap_or(false) {
                 return; // the account was removed
             }
-            if let Err(e) = sync_loop(&app, account_id, &wake).await {
-                let _ = app.emit("sync-progress", Progress { account_id, phase: "error".into(), done: 0, total: 0, message: e.0 });
+            // What a wake while this attempt runs has to be compared with.
+            let sign_in = state.reconnects.count(account_id);
+            if let Err(e) = sync_loop(&app, account_id, &wake, &mut failures).await {
+                failures += 1;
+                match after_failure(failures) {
+                    None => {
+                        let message = format!("Paused. {}", e.0);
+                        let _ = app.emit("sync-progress", Progress { account_id, phase: "paused".into(), done: 0, total: 0, message });
+                        // Only the user ends a pause: a fix in Settings, or a retry.
+                        wait_for_attempt(&state.retries, &state.reconnects, account_id, &wake, None, sign_in).await;
+                        failures = 0;
+                    }
+                    Some(wait) => {
+                        let _ = app.emit("sync-progress", Progress { account_id, phase: "error".into(), done: 0, total: 0, message: e.0 });
+                        // A retry or a fixed account tries at once; a draft save waits its turn.
+                        if let Wake::Asked = wait_for_attempt(&state.retries, &state.reconnects, account_id, &wake, Some(wait), sign_in).await {
+                            failures = 0;
+                        }
+                    }
+                }
+            } else {
+                failures = 0; // a sync that worked clears the count
+                tokio::select! { _ = tokio::time::sleep(RETRY_AFTER) => {}, _ = wake.notified() => {} }
             }
-            tokio::select! { _ = tokio::time::sleep(RETRY_AFTER) => {}, _ = wake.notified() => {} }
         }
     });
 }
@@ -1140,6 +1236,15 @@ fn account_by_id(state: &AppState, id: i64) -> Result<Account> {
         .ok_or(Error("This account was removed.".into()))
 }
 
+/// Try one account again now: after a failed sync, or while it waits for the user.
+#[tauri::command]
+fn retry_account(state: State<'_, AppState>, id: i64) {
+    state.retries.want(id);
+    if let Some(wake) = state.wakers.lock().unwrap().get(&id) {
+        wake.notify_one();
+    }
+}
+
 /// Remove an account, its local mail and its saved password. Nothing changes on the server.
 #[tauri::command]
 async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<()> {
@@ -1169,6 +1274,8 @@ async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
         db::delete_account(&db::lock(&db), id)?;
         state.tokens.lock().unwrap().remove(&id);
         state.reconnects.forget(id);
+        // Wake the task as if retried: it stops at its next look, even from a paused wait.
+        state.retries.want(id);
         forget_password(address).await;
     }
     if let Some(wake) = state.wakers.lock().unwrap().remove(&id) {
@@ -1389,6 +1496,11 @@ fn suggest_contacts(state: State<'_, AppState>, typed: String) -> Result<Vec<Con
 /// Wake every account's background task so it syncs now.
 #[tauri::command]
 fn sync_now(state: State<'_, AppState>) {
+    // The user asking every account to check now: a failing one tries at once, even while paused.
+    let accounts: Vec<i64> = state.wakers.lock().unwrap().keys().copied().collect();
+    for id in accounts {
+        state.retries.want(id);
+    }
     for wake in state.wakers.lock().unwrap().values() {
         wake.notify_one();
     }
@@ -1837,8 +1949,11 @@ async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: i64, in
 
 #[cfg(test)]
 mod tests {
-    use super::{is_public, parse_desktop_font, plan_account_change, settings_for_edit, unsubscribe_mail, web_link, Reconnects, OPENABLE};
+    use super::{after_failure, is_public, parse_desktop_font, plan_account_change, settings_for_edit, unsubscribe_mail, wait_for_attempt, web_link, Reconnects, Retries, Wake, OPENABLE};
     use crate::model::{AccountSettings, AccountUpdate, Provider, Security, ServerSettings};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::Notify;
 
     #[test]
     fn signing_in_to_another_microsoft_account_is_noticed() {
@@ -1958,6 +2073,16 @@ mod tests {
     }
 
     #[test]
+    fn failed_syncs_wait_longer_each_time_and_then_stop() {
+        assert_eq!(after_failure(1), Some(Duration::from_secs(30)));
+        assert_eq!(after_failure(2), Some(Duration::from_secs(2 * 60)));
+        assert_eq!(after_failure(3), Some(Duration::from_secs(10 * 60)));
+        assert_eq!(after_failure(4), Some(Duration::from_secs(60 * 60)));
+        assert_eq!(after_failure(5), None, "after five the account waits for the user");
+        assert_eq!(after_failure(9), None);
+    }
+
+    #[test]
     fn a_changed_sign_in_asks_for_a_new_connection() {
         let reconnects = Reconnects::default();
         assert_eq!(reconnects.count(7), 0, "a connection opened now is current");
@@ -1968,6 +2093,64 @@ mod tests {
         assert_eq!(reconnects.count(8), 0, "another account keeps its connection");
         reconnects.forget(7);
         assert_eq!(reconnects.count(7), 0);
+    }
+
+    #[tokio::test]
+    async fn a_draft_save_does_not_shorten_a_backoff() {
+        let retries = Arc::new(Retries::default());
+        let reconnects = Arc::new(Reconnects::default());
+        let wake = Arc::new(Notify::new());
+        let (r, rc, w) = (retries.clone(), reconnects.clone(), wake.clone());
+        let task = tokio::spawn(async move { wait_for_attempt(&r, &rc, 1, &w, Some(Duration::from_millis(500)), 0).await });
+        tokio::task::yield_now().await;
+        wake.notify_one(); // a draft was saved: queued work, not a retry
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished(), "a wake for queued work does not end the backoff");
+        let outcome = tokio::time::timeout(Duration::from_secs(5), task).await.expect("the backoff should end").unwrap();
+        assert!(matches!(outcome, Wake::TimeUp));
+    }
+
+    #[tokio::test]
+    async fn a_draft_save_does_not_end_a_pause() {
+        let retries = Arc::new(Retries::default());
+        let reconnects = Arc::new(Reconnects::default());
+        let wake = Arc::new(Notify::new());
+        let (r, rc, w) = (retries.clone(), reconnects.clone(), wake.clone());
+        let task = tokio::spawn(async move { wait_for_attempt(&r, &rc, 1, &w, None, 0).await });
+        tokio::task::yield_now().await;
+        wake.notify_one(); // a draft was saved: it must leave the pause alone
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished(), "a draft save leaves a paused account paused");
+        retries.want(1);
+        wake.notify_one();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), task).await.expect("a retry should end the pause").unwrap();
+        assert!(matches!(outcome, Wake::Asked));
+    }
+
+    #[tokio::test]
+    async fn a_fixed_account_is_tried_again_at_once() {
+        let retries = Arc::new(Retries::default());
+        let reconnects = Arc::new(Reconnects::default());
+        let wake = Arc::new(Notify::new());
+        let (r, rc, w) = (retries.clone(), reconnects.clone(), wake.clone());
+        let task = tokio::spawn(async move { wait_for_attempt(&r, &rc, 1, &w, Some(Duration::from_secs(5)), 0).await });
+        tokio::task::yield_now().await;
+        reconnects.bump(1); // the sign-in was changed in Settings
+        wake.notify_one();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), task).await.expect("a fix should end the wait").unwrap();
+        assert!(matches!(outcome, Wake::Asked));
+    }
+
+    #[test]
+    fn a_retry_is_asked_for_once() {
+        let retries = Retries::default();
+        assert!(!retries.take(3), "nothing asked yet");
+        retries.want(3);
+        assert!(retries.take(3));
+        assert!(!retries.take(3), "an ask is used up");
+        retries.want(3);
+        retries.forget(3);
+        assert!(!retries.take(3), "a removed account takes none with it");
     }
 
     #[test]
@@ -2155,6 +2338,7 @@ pub fn run() {
                 interactive: Default::default(),
                 wakers: Default::default(),
                 reconnects: Default::default(),
+                retries: Default::default(),
                 outbox_wake: Notify::new(),
                 tray: Default::default(),
                 update: Default::default(),
@@ -2211,6 +2395,7 @@ pub fn run() {
             set_flags,
             add_account,
             update_account,
+            retry_account,
             remove_account,
             reorder_accounts,
             sync_now,

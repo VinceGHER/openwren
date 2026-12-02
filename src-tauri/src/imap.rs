@@ -1,6 +1,7 @@
 //! Talking to an IMAP server: connecting, listing folders, fetching.
 
 use std::fmt::Debug;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,8 +39,19 @@ impl async_imap::Authenticator for XOAuth2 {
     }
 }
 
+/// A server name that could not be looked up. A wrong name and a computer with no working
+/// resolver fail alike, so point at both rather than blaming the setting.
+fn unresolvable(host: &str) -> Error {
+    Error(format!("{} could not be looked up. Check the incoming server in Settings, Accounts, and that this computer is online.", host.trim()))
+}
+
 async fn open(settings: &ImapSettings, secret: &Secret) -> Result<Session> {
     settings.check_security()?;
+    // An address needs no lookup; a name is looked up once here, so a typo is told apart
+    // from a server that refused the connection.
+    if settings.host.trim().parse::<IpAddr>().is_err() && tokio::net::lookup_host((settings.host.as_str(), settings.port)).await.is_err() {
+        return Err(unresolvable(&settings.host));
+    }
     let tcp = TcpStream::connect((settings.host.as_str(), settings.port)).await?;
     let client = match settings.security {
         Security::Tls => {

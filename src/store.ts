@@ -155,6 +155,8 @@ interface State {
   openAccountForm: (account: Account | null) => void;
   /** Close it, back to Settings when an account was being changed. */
   closeAccountForm: () => void;
+  /** Ask one account to try again now, after a failed sync or while it is paused. */
+  retryAccount: (id: number) => Promise<void>;
   showSource: (id: number | null) => void;
   setWelcome: (on: boolean) => void;
   showToast: (text: string, action?: Toast["action"], sendsAt?: number) => void;
@@ -798,6 +800,16 @@ export const useStore = create<State>((set, get) => {
 
     // Changing an account is done from Settings, so it goes back there; adding one ends in the mail.
     closeAccountForm: () => set((s) => ({ editingAccount: null, dialog: s.editingAccount ? "settings" : null, settingsPage: s.editingAccount ? "accounts" : s.settingsPage })),
+
+    retryAccount: async (id) => {
+      // Show that the attempt has started: a server that does not answer takes a while to say so.
+      set((s) => ({ progress: { ...s.progress, [id]: { accountId: id, phase: "folders", done: 0, total: 0, message: "" } } }));
+      try {
+        await backend.retryAccount(id);
+      } catch (e) {
+        get().showToast(errorText(e));
+      }
+    },
 
     showToast: (text, action, sendsAt) => {
       clearTimeout(toastTimer);

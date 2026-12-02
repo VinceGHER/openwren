@@ -278,6 +278,8 @@ export const sampleBackend: Backend = {
   updateAccount: async () => {
     throw desktopOnly("Editing accounts");
   },
+  // The preview has no sync, so there is nothing to retry.
+  retryAccount: async () => {},
   oauthSignIn: async () => {
     throw desktopOnly("Browser sign-in");
   },

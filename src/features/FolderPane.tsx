@@ -134,6 +134,7 @@ export function statusText(p: Progress | undefined): string {
     case "idle":
       return "Up to date";
     case "error":
+    case "paused":
       return p.message;
   }
 }
@@ -162,6 +163,7 @@ function SyncStatus() {
   const setDialog = useStore((s) => s.setDialog);
   const accounts = useStore((s) => s.accounts);
   const progress = useStore((s) => s.progress);
+  const retryAccount = useStore((s) => s.retryAccount);
   // Where the line is on screen while the list of accounts is open above it.
   const [open, setOpen] = useState<{ left: number; bottom: number } | null>(null);
   useEffect(() => {
@@ -171,8 +173,8 @@ function SyncStatus() {
     return () => document.removeEventListener("keydown", esc);
   }, [open]);
   const all = accounts.flatMap((a) => (progress[a.id] ? [progress[a.id]] : []));
-  const failed = all.find((p) => p.phase === "error");
-  const busy = all.find((p) => p.phase !== "idle" && p.phase !== "error");
+  const failed = all.find((p) => p.phase === "error" || p.phase === "paused");
+  const busy = all.find((p) => p.phase !== "idle" && p.phase !== "error" && p.phase !== "paused");
   const text = failed ? statusText(failed) : busy ? statusText(busy) : "Up to date";
   const Icon = failed ? IconAlertCircle : busy ? IconRefresh : IconCircleCheck;
   return (
@@ -206,7 +208,7 @@ function SyncStatus() {
             {accounts.length === 0 && <p className="text-[13px] text-ink2">No accounts yet.</p>}
             {accounts.map((a) => {
               const p = progress[a.id];
-              const bad = p?.phase === "error";
+              const bad = p?.phase === "error" || p?.phase === "paused";
               const Mark = bad ? IconAlertCircle : !p || p.phase === "idle" ? IconCircleCheck : IconRefresh;
               return (
                 <div key={a.id} className="mb-2 flex gap-2">
@@ -214,6 +216,11 @@ function SyncStatus() {
                   <div className="min-w-0 flex-1">
                     <div className="selectable truncate text-[13px] text-ink">{a.address}</div>
                     <div className={`selectable text-xs break-words ${bad ? "text-danger" : "text-ink2"}`}>{statusText(p) || "Waiting…"}</div>
+                    {bad && (
+                      <Button className="mt-1.5 h-7" onClick={() => void retryAccount(a.id)}>
+                        Try again
+                      </Button>
+                    )}
                   </div>
                 </div>
               );
@@ -244,7 +251,7 @@ function SyncStatus() {
 /** In the header beside Settings: checks every account for new mail now. Turns while a check runs. */
 function RefreshButton() {
   const syncNow = useStore((s) => s.syncNow);
-  const busy = useStore((s) => Object.values(s.progress).some((p) => p.phase !== "idle" && p.phase !== "error"));
+  const busy = useStore((s) => Object.values(s.progress).some((p) => p.phase !== "idle" && p.phase !== "error" && p.phase !== "paused"));
   return (
     <button type="button" aria-label="Check for new mail" title="Check for new mail (F9)" onClick={syncNow} className="ml-auto rounded-lg p-1.5 text-ink3 hover:bg-hover hover:text-ink">
       <IconRefresh size={18} stroke={1.6} className={busy ? "animate-spin" : ""} />

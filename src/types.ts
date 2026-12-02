@@ -224,7 +224,8 @@ export type MoveTarget = { folderId: number } | { role: "archive" | "trash" | "j
 
 export interface Progress {
   accountId: number;
-  phase: "folders" | "headers" | "bodies" | "idle" | "error";
+  /** "paused" once repeated failures made OpenWren stop trying until the user asks. */
+  phase: "folders" | "headers" | "bodies" | "idle" | "error" | "paused";
   done: number;
   total: number;
   message: string;
