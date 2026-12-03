@@ -3,7 +3,7 @@
 ## Unreleased
 
 - An account can be changed in Settings, Accounts: the pencil beside it opens a form with its name, password, ports and outgoing server, and its mail, folders and place in the list stay. The address and the incoming server are the mailbox itself, so another one is still added as a new account; a Google or Microsoft account changes only its name.
-- An account that cannot sync now waits longer after each failure: 30 seconds, 2 minutes, then 10 minutes. "Check now" in Settings, "Try again" in the sync status and "Sync now" retry at once; saving a draft does not restart a failing account.
+- An account that cannot sync now waits longer after each failure: 30 seconds, 2 minutes, 10 minutes, then an hour between attempts. "Check now" in Settings, "Try again" in the sync status and "Sync now" retry at once; saving a draft does not restart a failing account.
 - Outlook accounts can be added: choose Outlook in "Add account" and sign in with Microsoft in your browser. This is for Outlook.com, Hotmail, Live and Microsoft 365 addresses, which accept no password for mail. Work and school accounts may need their administrator's approval first.
 - Typing a Microsoft address on the IMAP tab points to the Outlook sign-in.
 - An account whose saved browser sign-in was cancelled now says so, and asks you to remove and add it again.

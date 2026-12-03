@@ -97,9 +97,9 @@ const BODIES_PER_ROUND: u32 = 400;
 /// Sender checks re-read between two header syncs.
 const HEADER_INFO_PER_ROUND: u32 = 4000;
 /// Waits between attempts after syncs failed in a row; the last is repeated. A wrong password
-/// must not be tried thousands of times a day: mail servers count failed sign-ins. The longest
-/// wait stays short enough that mail is back soon after a computer comes online again.
-const RETRY_DELAYS: [Duration; 3] = [Duration::from_secs(30), Duration::from_secs(2 * 60), Duration::from_secs(10 * 60)];
+/// must not be tried thousands of times a day: mail servers count failed sign-ins. It never
+/// stops trying, so a computer that was offline gets its mail back without being asked.
+const RETRY_DELAYS: [Duration; 4] = [Duration::from_secs(30), Duration::from_secs(2 * 60), Duration::from_secs(10 * 60), Duration::from_secs(60 * 60)];
 const IDLE_FOR: Duration = Duration::from_secs(20 * 60);
 const POLL_EVERY: Duration = Duration::from_secs(120);
 
@@ -1804,7 +1804,8 @@ mod tests {
         assert_eq!(retry_delay(1), Duration::from_secs(30));
         assert_eq!(retry_delay(2), Duration::from_secs(2 * 60));
         assert_eq!(retry_delay(3), Duration::from_secs(10 * 60));
-        assert_eq!(retry_delay(9), Duration::from_secs(10 * 60), "the longest wait is repeated");
+        assert_eq!(retry_delay(4), Duration::from_secs(60 * 60));
+        assert_eq!(retry_delay(9), Duration::from_secs(60 * 60), "the longest wait is repeated");
     }
 
     #[test]
