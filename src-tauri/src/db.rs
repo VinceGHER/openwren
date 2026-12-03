@@ -27,63 +27,18 @@ pub fn insert_account(conn: &Connection, address: &str, display_name: &str, kind
     Ok(conn.last_insert_rowid())
 }
 
-/// True when the account has mail or server operations of its own. A mailbox that has
-/// anything local cannot be moved to another address or server: what is stored here
-/// belongs to the one it came from.
-pub fn account_has_local_state(conn: &Connection, account_id: i64) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM messages WHERE account_id = ?1) OR EXISTS (SELECT 1 FROM pending_ops WHERE account_id = ?1) OR EXISTS (SELECT 1 FROM outbox WHERE account_id = ?1)",
-        [account_id],
-        |r| r.get(0),
-    )?)
-}
-
-/// The revision of an account's row and settings, so an edit made from an older form is refused.
-pub fn account_rev(conn: &Connection, account_id: i64) -> Result<u64> {
-    Ok(get_setting(conn, &format!("account_rev_{account_id}"))?.and_then(|rev| rev.parse().ok()).unwrap_or(0))
-}
-
-pub fn set_account_rev(conn: &Connection, account_id: i64, rev: u64) -> Result<()> {
-    set_setting(conn, &format!("account_rev_{account_id}"), &rev.to_string())
-}
-
-/// Replace an account's address, name and servers. Its mail, folders and place stay.
-pub fn update_account(conn: &Connection, account_id: i64, address: &str, display_name: &str, kind: &str, settings: &AccountSettings) -> Result<()> {
+/// Replace an account's name and servers. Its address, mail, folders and place stay.
+pub fn update_account(conn: &Connection, account_id: i64, display_name: &str, kind: &str, settings: &AccountSettings) -> Result<()> {
     conn.execute(
-        "UPDATE accounts SET address = ?2, display_name = ?3, kind = ?4, settings = ?5 WHERE id = ?1",
-        params![account_id, address, display_name, kind, serde_json::to_string(settings)?],
+        "UPDATE accounts SET display_name = ?2, kind = ?3, settings = ?4 WHERE id = ?1",
+        params![account_id, display_name, kind, serde_json::to_string(settings)?],
     )?;
     Ok(())
 }
 
-/// Put the row and its revision back as they were, for a save that could not finish. The form
-/// that made it can then try again, rather than being refused as out of date.
-pub fn restore_account(conn: &Connection, account_id: i64, address: &str, display_name: &str, kind: &str, settings: &AccountSettings, rev: u64) -> Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    update_account(&tx, account_id, address, display_name, kind, settings)?;
-    set_account_rev(&tx, account_id, rev)?;
-    tx.commit()?;
-    Ok(())
-}
-
-/// Write an edit only when it was made from the row's current revision. False means the form
-/// was out of date, and nothing was written.
-pub fn update_account_at(conn: &Connection, account_id: i64, rev: u64, address: &str, display_name: &str, kind: &str, settings: &AccountSettings) -> Result<bool> {
-    // The row and its revision move together: a failure in either leaves the account as it was.
-    let tx = conn.unchecked_transaction()?;
-    if account_rev(&tx, account_id)? != rev {
-        return Ok(false);
-    }
-    update_account(&tx, account_id, address, display_name, kind, settings)?;
-    set_account_rev(&tx, account_id, rev + 1)?;
-    tx.commit()?;
-    Ok(true)
-}
-
 pub fn list_accounts(conn: &Connection) -> Result<Vec<Account>> {
     let mut stmt = conn.prepare(
-        "SELECT a.id, a.address, a.display_name, a.kind, (SELECT value FROM settings WHERE key = 'auth_server_' || a.id), a.settings,
-                (SELECT value FROM settings WHERE key = 'account_rev_' || a.id)
+        "SELECT a.id, a.address, a.display_name, a.kind, (SELECT value FROM settings WHERE key = 'auth_server_' || a.id), a.settings
            FROM accounts a ORDER BY a.position, a.id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -102,7 +57,6 @@ pub fn list_accounts(conn: &Connection) -> Result<Vec<Account>> {
             oauth: settings.provider().is_some(),
             imap: settings.imap.clone(),
             smtp: settings.smtp.clone(),
-            rev: r.get::<_, Option<String>>(6)?.and_then(|rev| rev.parse().ok()).unwrap_or(0),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -122,13 +76,6 @@ pub fn reorder_accounts(conn: &mut Connection, ids: &[i64]) -> Result<()> {
 /// The mail server whose sender checks this account trusts.
 pub fn auth_server(conn: &Connection, account_id: i64) -> Result<Option<String>> {
     get_setting(conn, &format!("auth_server_{account_id}"))
-}
-
-/// Forget the sender-check server learned for an account, so another one is learned
-/// after its incoming server changed.
-pub fn forget_auth_server(conn: &Connection, account_id: i64) -> Result<()> {
-    conn.execute("DELETE FROM settings WHERE key = ?1", [format!("auth_server_{account_id}")])?;
-    Ok(())
 }
 
 /// Fewest messages with sender checks before a server is learned, and the share of
@@ -1128,73 +1075,28 @@ mod tests {
     }
 
     #[test]
-    fn an_account_knows_when_it_has_something_of_its_own() {
-        let conn = crate::store::open_in_memory().unwrap();
-        let account = insert_account(&conn, "ann@example.test", "Ann", "imap", &AccountSettings::default()).unwrap();
-        assert!(!account_has_local_state(&conn, account).unwrap(), "a new account has nothing to lose");
-        upsert_folder(&conn, account, "INBOX", "Inbox", "inbox").unwrap();
-        assert!(!account_has_local_state(&conn, account).unwrap(), "a folder alone does not count");
-        conn.execute("INSERT INTO messages (account_id, date) VALUES (?1, 0)", [account]).unwrap();
-        assert!(account_has_local_state(&conn, account).unwrap());
-        let other = insert_account(&conn, "bob@example.test", "Bob", "imap", &AccountSettings::default()).unwrap();
-        enqueue_op(&conn, other, "flag", &serde_json::json!({ "srcPath": "INBOX", "uid": 7, "flag": "seen", "on": true }), 0).unwrap();
-        assert!(account_has_local_state(&conn, other).unwrap(), "a queued operation counts");
-        let third = insert_account(&conn, "cyd@example.test", "Cyd", "imap", &AccountSettings::default()).unwrap();
-        queue_outgoing(&conn, third, b"From: cyd@example.test", "cyd@example.test", &["bob@example.test".to_string()], "Bob", "Hi", 0).unwrap();
-        assert!(account_has_local_state(&conn, third).unwrap(), "a message waiting to go out counts");
-    }
-
-    #[test]
-    fn a_restored_row_keeps_the_form_usable() {
-        let conn = crate::store::open_in_memory().unwrap();
-        let id = insert_account(&conn, "ann@old.example", "Ann", "imap", &AccountSettings::default()).unwrap();
-        let settings = AccountSettings::default();
-        assert!(update_account_at(&conn, id, 0, "ann@new.example", "Ann B", "imap", &settings).unwrap());
-        // A keyring save failed: the row and its revision go back together.
-        restore_account(&conn, id, "ann@old.example", "Ann", "imap", &AccountSettings::default(), 0).unwrap();
-        assert_eq!(account_rev(&conn, id).unwrap(), 0);
-        assert!(update_account_at(&conn, id, 0, "ann@again.example", "Ann C", "imap", &settings).unwrap(), "the same form can try again");
-    }
-
-    #[test]
-    fn a_form_from_an_older_revision_is_refused() {
-        let conn = crate::store::open_in_memory().unwrap();
-        let id = insert_account(&conn, "ann@old.example", "Ann", "imap", &AccountSettings::default()).unwrap();
-        let settings = AccountSettings::default();
-        assert_eq!(account_rev(&conn, id).unwrap(), 0);
-        assert!(update_account_at(&conn, id, 0, "ann@new.example", "Ann B", "imap", &settings).unwrap());
-        assert_eq!(account_rev(&conn, id).unwrap(), 1, "a written edit moves the revision");
-        assert!(!update_account_at(&conn, id, 0, "ann@older.example", "Old", "imap", &settings).unwrap(), "the form saw revision 0");
-        let accounts = list_accounts(&conn).unwrap();
-        assert_eq!((accounts[0].address.as_str(), accounts[0].display_name.as_str(), accounts[0].rev), ("ann@new.example", "Ann B", 1));
-    }
-
-    #[test]
     fn editing_an_account_keeps_its_mail_and_its_place() {
         let mut conn = crate::store::open_in_memory().unwrap();
-        let first = insert_account(&conn, "ann@old.example", "Ann", "imap", &AccountSettings::default()).unwrap();
+        let first = insert_account(&conn, "ann@example.test", "Ann", "imap", &AccountSettings::default()).unwrap();
         let second = insert_account(&conn, "bob@example.test", "Bob", "imap", &AccountSettings::default()).unwrap();
         let folder = upsert_folder(&conn, first, "INBOX", "Inbox", "inbox").unwrap();
         crate::sample_data::fill(&mut conn, first, folder, 5, 1_700_000_000).unwrap();
         let settings: AccountSettings = serde_json::from_value(serde_json::json!({
-            "imap": { "host": "imap.new.example", "port": 993, "security": "tls", "username": "ann@new.example" },
-            "smtp": { "host": "smtp.new.example", "port": 465, "security": "tls", "username": "ann@new.example" }
+            "imap": { "host": "imap.example.test", "port": 143, "security": "starttls", "username": "ann@example.test" },
+            "smtp": { "host": "smtp.new.example", "port": 465, "security": "tls", "username": "ann@example.test" }
         }))
         .unwrap();
-        set_setting(&conn, &format!("auth_server_{first}"), "mx.old.example").unwrap();
-        assert!(update_account_at(&conn, first, 0, "ann@new.example", "Ann B", settings.stored_kind(), &settings).unwrap());
-        // The learned sender checks belong to the old server.
-        forget_auth_server(&conn, first).unwrap();
+        update_account(&conn, first, "Ann B", settings.stored_kind(), &settings).unwrap();
 
         let accounts = list_accounts(&conn).unwrap();
         assert_eq!(accounts.iter().map(|a| a.id).collect::<Vec<_>>(), [first, second], "the order stays");
         let ann = &accounts[0];
-        assert_eq!((ann.address.as_str(), ann.display_name.as_str()), ("ann@new.example", "Ann B"));
-        assert_eq!(ann.imap.as_ref().map(|s| s.host.as_str()), Some("imap.new.example"));
-        assert_eq!(ann.auth_server, None);
+        assert_eq!((ann.address.as_str(), ann.display_name.as_str()), ("ann@example.test", "Ann B"));
+        assert_eq!(ann.imap.as_ref().map(|s| s.port), Some(143));
+        assert_eq!(ann.smtp.as_ref().map(|s| s.host.as_str()), Some("smtp.new.example"));
         // Its mail is still there, under the same account.
-        let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
-        assert_eq!(count(&format!("SELECT count(*) FROM messages WHERE account_id = {first}")), 5);
+        let count: i64 = conn.query_row("SELECT count(*) FROM messages WHERE account_id = ?1", [first], |r| r.get(0)).unwrap();
+        assert_eq!(count, 5);
     }
 
     #[test]

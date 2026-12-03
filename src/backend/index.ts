@@ -56,9 +56,9 @@ export interface Backend {
 
   listAccounts(): Promise<Account[]>;
   addAccount(account: NewAccount): Promise<Account>;
-  /** Change an account's name, address, password or servers. Its mail and place stay. */
+  /** Change an account's name, password, ports or outgoing server. Its address and mail stay. */
   updateAccount(id: number, account: AccountUpdate): Promise<Account>;
-  /** Try one account again now, after a failed sync or while it waits for the user. */
+  /** Try one account again now, after a failed sync. */
   retryAccount(id: number): Promise<void>;
   /** Opens the system browser to sign in with Google or Microsoft, then adds the account. */
   oauthSignIn(provider: Provider, address: string, displayName: string): Promise<Account>;

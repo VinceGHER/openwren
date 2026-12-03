@@ -56,15 +56,14 @@ function Accounts() {
   const accounts = useStore((s) => s.accounts);
   const progress = useStore((s) => s.progress);
   const settings = useStore((s) => s.settings);
-  const { setSetting, openAccountForm, refresh, retryAccount } = useStore.getState();
+  const { setSetting, setDialog, editAccount, refresh, retryAccount } = useStore.getState();
   const [confirm, setConfirm] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   // A large mailbox takes a while to delete: say so instead of looking stuck.
   const [removing, setRemoving] = useState<number | null>(null);
 
-  // An account that needs the user: its sync failed, or it stopped trying after a few.
-  const failing = (id: number) => progress[id]?.phase === "error" || progress[id]?.phase === "paused";
+  const failing = (id: number) => progress[id]?.phase === "error";
 
   async function remove(id: number) {
     setError("");
@@ -183,7 +182,7 @@ function Accounts() {
                   Check now
                 </Button>
               )}
-              <IconButton label={`Change ${a.address}`} onClick={() => openAccountForm(a)}>
+              <IconButton label={`Change ${a.address}`} onClick={() => editAccount(a)}>
                 <IconPencil size={18} />
               </IconButton>
               <IconButton label={`Remove ${a.address}`} onClick={() => setConfirm(a.id)}>
@@ -194,12 +193,12 @@ function Accounts() {
         </div>
       ))}
       {accounts.length === 0 && <p className="mb-2 text-ink2">No accounts yet.</p>}
-      <Button variant="primary" onClick={() => openAccountForm(null)}>
+      <Button variant="primary" onClick={() => setDialog("add-account")}>
         Add account
       </Button>
       <p className="mt-2 text-xs text-ink3">
         {accounts.length > 1 && `Drag an account by its dots to change the order here and in the folder list. In "All inboxes", new mail is written from the first account. `}
-        The pencil beside an account changes its name, address, password and servers. Removing an account deletes its local copy and saved password. Nothing changes on the mail server.
+        The pencil beside an account changes its name, password and servers. Removing an account deletes its local copy and saved password. Nothing changes on the mail server.
       </p>
       <Problem text={error} />
 
@@ -515,7 +514,7 @@ function Sync() {
       {accounts.map((a) => (
         <div key={a.id} className="mb-2 rounded-[10px] border border-edge px-3 py-2">
           <div className="truncate">{a.address}</div>
-          <div className={`truncate text-xs ${progress[a.id]?.phase === "error" || progress[a.id]?.phase === "paused" ? "text-danger" : "text-ink2"}`}>{statusText(progress[a.id]) || "Waiting…"}</div>
+          <div className={`truncate text-xs ${progress[a.id]?.phase === "error" ? "text-danger" : "text-ink2"}`}>{statusText(progress[a.id]) || "Waiting…"}</div>
         </div>
       ))}
       <Button onClick={() => void backend.syncNow()}>Sync now</Button>

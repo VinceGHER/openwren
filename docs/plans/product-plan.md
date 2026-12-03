@@ -386,7 +386,7 @@ Last updated 12 November 2026. "Tested" means covered by automated tests against
 - **Company logos:** 199 logos from Simple Icons, bundled and matched by the sender's domain. Amazon, Microsoft, LinkedIn, Slack and Adobe are not in that set. Fetching site icons online was decided against.
 - **Signatures:** optional picture, left of or above the text, sent inside the message.
 - **Launcher:** `scripts/install-launcher.sh` adds the app and its icon to the applications menu.
-- **Account editing:** the pencil beside an account in Settings opens the form that added it, filled in. Its name, password and servers can be corrected there; the address and incoming server only while the account has no mail, since they belong to the mailbox. A browser sign-in keeps the address it signed in with.
+- **Account editing:** the pencil beside an account in Settings opens a form with its name, password, ports and outgoing server. The address and the incoming server are the mailbox itself and stay; a browser sign-in changes only its name.
 
 ### Not built
 

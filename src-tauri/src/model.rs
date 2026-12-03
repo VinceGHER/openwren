@@ -102,15 +102,12 @@ pub struct NewAccount {
     pub smtp: Option<ServerSettings>,
 }
 
-/// An account as the settings form sends it back after an edit. An empty password
-/// keeps the saved one, so a name or server change needs no password.
+/// What the edit form sends back. The address and the incoming server's name and login are
+/// the mailbox itself and are not changed here. An empty password keeps the saved one.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUpdate {
-    pub address: String,
     pub display_name: String,
-    /// The revision of the account when the form was opened; an edit from an older one is refused.
-    pub rev: u64,
     #[serde(default)]
     pub password: String,
     #[serde(default)]
@@ -228,8 +225,6 @@ pub struct Account {
     pub imap: Option<ServerSettings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smtp: Option<ServerSettings>,
-    /// Moves on with every written edit, so a form that went out of date can be refused.
-    pub rev: u64,
 }
 
 #[derive(Debug, Serialize)]

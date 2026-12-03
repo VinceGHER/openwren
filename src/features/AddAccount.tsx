@@ -4,7 +4,7 @@ import { backend, errorText } from "../backend";
 import { Button, Chip, IconButton, fieldBox, fieldCaption } from "../components/ui";
 import { isMicrosoftAddress, isOnThisComputer, isProtonAddress, protonBridge } from "../lib/servers";
 import { useStore } from "../store";
-import type { Account, Provider, Security, ServerSettings } from "../types";
+import type { Provider, Security, ServerSettings } from "../types";
 
 type Kind = "imap" | "google" | "microsoft" | "proton";
 
@@ -19,43 +19,43 @@ export function guessHost(address: string, prefix = "imap"): string {
   return domain ? `${prefix}.${domain.toLowerCase()}` : "";
 }
 
-interface Server {
+export interface Server {
   host: string;
   port: string;
   security: Security;
-  /** The login this server was saved with; empty means the account's address. */
-  username: string;
   /** True once the user has typed a host, so we stop guessing it. */
   edited: boolean;
 }
 
 /** Proton Mail Bridge's servers, marked as typed so the address does not replace them. */
-const bridgeServer = (protocol: "imap" | "smtp"): Server => ({ ...protonBridge[protocol], port: String(protonBridge[protocol].port), username: "", edited: true });
+const bridgeServer = (protocol: "imap" | "smtp"): Server => ({ ...protonBridge[protocol], port: String(protonBridge[protocol].port), edited: true });
 
 /** The servers guessed from the address, as for a new IMAP account. */
-const guessedServer = (protocol: "imap" | "smtp", address: string): Server => ({ host: guessHost(address, protocol), port: String(ports[protocol].tls), security: "tls", username: "", edited: false });
-
-/** No outgoing server: an account that only receives keeps this empty, and saves it as none. */
-const emptyServer = (protocol: "imap" | "smtp"): Server => ({ host: "", port: String(ports[protocol].tls), security: "tls", username: "", edited: true });
-
-/** A saved account's own servers, marked as typed so the address does not replace them. */
-const savedServer = (server: ServerSettings): Server => ({ host: server.host, port: String(server.port), security: server.security, username: server.username, edited: true });
-
-/** The tab a saved account belongs on. */
-function kindOfAccount(account: Account): Kind {
-  if (account.kind === "outlook") return "microsoft";
-  if (account.kind === "gmail") return "google";
-  // Proton Mail Bridge runs on this computer; that is how its accounts were saved.
-  if (isProtonAddress(account.address) && account.imap && isOnThisComputer(account.imap.host)) return "proton";
-  return "imap";
-}
+const guessedServer = (protocol: "imap" | "smtp", address: string): Server => ({ host: guessHost(address, protocol), port: String(ports[protocol].tls), security: "tls", edited: false });
 
 interface Servers {
   incoming: Server;
   outgoing: Server;
 }
 
-function ServerRow({ id, title, optional, protocol, value, onChange }: { id: string; title: string; optional?: boolean; protocol: "imap" | "smtp"; value: Server; onChange: (s: Server) => void }) {
+/** One server's name, port and encryption. `lockHost` shows the name without letting it change. */
+export function ServerRow({
+  id,
+  title,
+  optional,
+  lockHost,
+  protocol,
+  value,
+  onChange,
+}: {
+  id: string;
+  title: string;
+  optional?: boolean;
+  lockHost?: boolean;
+  protocol: "imap" | "smtp";
+  value: Server;
+  onChange: (s: Server) => void;
+}) {
   return (
     <>
       <label className={`${fieldCaption} mt-3`} htmlFor={id}>
@@ -63,7 +63,7 @@ function ServerRow({ id, title, optional, protocol, value, onChange }: { id: str
         {optional && <span className="text-ink3"> (optional, needed to send mail)</span>}
       </label>
       <div className="grid grid-cols-[1fr_80px_150px] gap-2">
-        <input id={id} value={value.host} placeholder={`${protocol}.company.com`} className={fieldBox} autoComplete="off" onChange={(e) => onChange({ ...value, host: e.target.value, edited: true })} />
+        <input id={id} value={value.host} placeholder={`${protocol}.company.com`} disabled={lockHost} className={fieldBox + (lockHost ? " bg-canvas text-ink2" : "")} autoComplete="off" onChange={(e) => onChange({ ...value, host: e.target.value, edited: true })} />
         <input aria-label={`${title} port`} inputMode="numeric" value={value.port} onChange={(e) => onChange({ ...value, port: e.target.value })} className={fieldBox} />
         <select
           aria-label={`${title} encryption`}
@@ -85,11 +85,11 @@ function ServerRow({ id, title, optional, protocol, value, onChange }: { id: str
   );
 }
 
-function toSettings(server: Server, username: string): ServerSettings {
+export function toSettings(server: Server, username: string): ServerSettings {
   return { host: server.host.trim(), port: Number(server.port), security: server.security, username };
 }
 
-const validPort = (s: Server) => Number.isInteger(Number(s.port)) && Number(s.port) >= 1 && Number(s.port) <= 65535;
+export const validPort = (s: Server) => Number.isInteger(Number(s.port)) && Number(s.port) >= 1 && Number(s.port) <= 65535;
 
 /**
  * What was typed, kept while OpenWren runs so that closing the dialog after a
@@ -104,11 +104,8 @@ export function preferAccountKind(kind: Kind) {
   preferred = kind;
 }
 
-/** Add a Google, Outlook or IMAP account, or change one already added. */
+/** Add a Google, Outlook or IMAP account. */
 export function AddAccount() {
-  /** The account being changed; null when a new one is being added. */
-  const editing = useStore((s) => s.editingAccount);
-  const closeAccountForm = useStore((s) => s.closeAccountForm);
   const setDialog = useStore((s) => s.setDialog);
   const refresh = useStore((s) => s.refresh);
   // Browser sign-in needs a client ID: built into official packages, or the user's own from Settings.
@@ -119,37 +116,23 @@ export function AddAccount() {
   const hasGoogleClient = providers.includes("google");
   const hasMicrosoftClient = providers.includes("microsoft");
   const [kind, setKind] = useState<Kind>(() => {
-    if (editing) return kindOfAccount(editing);
     const start = preferred ?? remembered?.kind ?? "imap";
     preferred = null;
     return start;
   });
-  const [address, setAddress] = useState(editing?.address ?? remembered?.address ?? "");
-  const [name, setName] = useState(editing?.displayName ?? remembered?.name ?? "");
-  // An account being changed keeps its saved password unless a new one is typed.
-  const [password, setPassword] = useState(!editing && remembered ? remembered.password : "");
+  const [address, setAddress] = useState(remembered?.address ?? "");
+  const [name, setName] = useState(remembered?.name ?? "");
+  const [password, setPassword] = useState(remembered?.password ?? "");
   // The IMAP and Proton Mail tabs each keep their own servers, so visiting one never changes the other.
-  const [mail, setMail] = useState<Servers>(() => {
-    const first = { incoming: guessedServer("imap", ""), outgoing: guessedServer("smtp", "") };
-    if (!editing) return remembered?.mail ?? first;
-    return {
-      incoming: editing.imap ? savedServer(editing.imap) : guessedServer("imap", editing.address),
-      outgoing: editing.smtp ? savedServer(editing.smtp) : emptyServer("smtp"),
-    };
-  });
-  const [bridge, setBridge] = useState<Servers>(() => {
-    const usual = { incoming: bridgeServer("imap"), outgoing: bridgeServer("smtp") };
-    if (!editing) return remembered?.bridge ?? usual;
-    return { incoming: editing.imap ? savedServer(editing.imap) : usual.incoming, outgoing: editing.smtp ? savedServer(editing.smtp) : emptyServer("smtp") };
-  });
+  const [mail, setMail] = useState<Servers>(() => remembered?.mail ?? { incoming: guessedServer("imap", ""), outgoing: guessedServer("smtp", "") });
+  const [bridge, setBridge] = useState<Servers>(() => remembered?.bridge ?? { incoming: bridgeServer("imap"), outgoing: bridgeServer("smtp") });
   const { incoming, outgoing } = kind === "proton" ? bridge : mail;
   const setServers = kind === "proton" ? setBridge : setMail;
   const setIncoming = (incoming: Server) => setServers((s) => ({ ...s, incoming }));
   const setOutgoing = (outgoing: Server) => setServers((s) => ({ ...s, outgoing }));
-  // An account being changed is not remembered: the form fills itself from it again.
-  if (!editing) remembered = { kind, address, name, password, mail, bridge };
+  remembered = { kind, address, name, password, mail, bridge };
   // Gmail has two ways in. An app password works for everyone; Google sign-in needs the user's own client ID.
-  const [googleWay, setGoogleWay] = useState<"password" | "oauth">(editing?.oauth && kind === "google" ? "oauth" : "password");
+  const [googleWay, setGoogleWay] = useState<"password" | "oauth">("password");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Outlook has one way in: Microsoft accepts no password for mail.
@@ -157,14 +140,7 @@ export function AddAccount() {
   // Gmail and Outlook have their own instructions in place of the password and server fields.
   const guided = kind === "google" || kind === "microsoft";
 
-  // Changing an account goes back to Settings; adding one is done.
-  const close = closeAccountForm;
-  // An edit in flight has to finish first: reopening the form would send a second edit built on
-  // the same account. Adding one can be abandoned — the browser sign-in may never come back.
-  const dismiss = () => {
-    if (busy && editing) return;
-    close();
-  };
+  const close = () => setDialog(null);
 
   function changeKind(next: Kind) {
     setKind(next);
@@ -183,38 +159,16 @@ export function AddAccount() {
     if (busy) return;
     const user = address.trim();
     if (!user.includes("@")) return setError("Enter a full email address.");
-    // A server keeps the login it was saved with; one that was the account's address
-    // follows it, so a corrected address still signs in as itself.
-    const loginOf = (server: Server) => {
-      const saved = server.username.trim();
-      if (!saved) return user;
-      // A login that was the account's address follows a corrected address; otherwise it is
-      // written back as it was, capitals included.
-      const addressChanged = !!editing && user.toLowerCase() !== editing.address.toLowerCase();
-      const wasTheAddress = !!editing && saved.toLowerCase() === editing.address.toLowerCase();
-      return addressChanged && wasTheAddress ? user : saved;
-    };
-    // An account being changed keeps its saved password when the field is left empty.
-    if (kind === "google" && !oauth && !password.trim() && !editing) return setError("Paste the app password you created in your Google account.");
+    if (kind === "google" && !oauth && !password.trim()) return setError("Paste the app password you created in your Google account.");
     if (!guided) {
-      if (!password && !editing) return setError("Enter the password for this account.");
+      if (!password) return setError("Enter the password for this account.");
       if (!incoming.host.trim()) return setError("Enter the incoming mail server.");
       if (!validPort(incoming) || (outgoing.host.trim() && !validPort(outgoing))) return setError("Enter a port between 1 and 65535.");
     }
     setError("");
     setBusy(true);
     try {
-      if (editing) {
-        // A browser sign-in keeps the address and servers the provider gave it.
-        await backend.updateAccount(editing.id, {
-          address: user,
-          displayName: name.trim(),
-          rev: editing.rev,
-          password: oauth ? "" : kind === "google" ? password.replace(/\s+/g, "") : password,
-          imap: oauth ? null : toSettings(incoming, loginOf(incoming)),
-          smtp: oauth || !outgoing.host.trim() ? null : toSettings(outgoing, loginOf(outgoing)),
-        });
-      } else if (oauth) {
+      if (oauth) {
         await backend.oauthSignIn(kind === "microsoft" ? "microsoft" : "google", user, name.trim());
       } else if (kind === "google") {
         // Google shows app passwords in groups of four with spaces; the servers want them without.
@@ -250,56 +204,43 @@ export function AddAccount() {
   const insecure = unencrypted.some((s) => !isOnThisComputer(s.host));
   const local = unencrypted.length > 0 && !insecure;
   return (
-    <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/30 p-4" onMouseDown={(e) => e.target === e.currentTarget && dismiss()}>
+    <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/30 p-4" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <form
         onSubmit={(e) => void submit(e)}
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-account-title"
         className="max-h-full w-[460px] max-w-full overflow-y-auto rounded-[14px] border border-edge bg-card p-5 shadow-xl"
-        onKeyDown={(e) => e.key === "Escape" && dismiss()}
+        onKeyDown={(e) => e.key === "Escape" && close()}
       >
         <div className="mb-3 flex items-center">
           <h2 id="add-account-title" className="text-lg font-semibold">
-            {editing ? "Edit account" : "Add account"}
+            Add account
           </h2>
-          <IconButton label="Close" className="ml-auto" onClick={dismiss}>
+          <IconButton label="Close" className="ml-auto" onClick={close}>
             <IconX size={20} />
           </IconButton>
         </div>
 
-        {/* A saved account keeps the kind it was added with: another kind is another account. */}
-        <div className="mb-3 flex gap-2" role="radiogroup" aria-label="Account type" aria-disabled={!!editing}>
-          <Chip on={kind === "google"} disabled={!!editing} className={editing ? "cursor-default" : undefined} onClick={() => changeKind("google")}>
+        <div className="mb-3 flex gap-2" role="radiogroup" aria-label="Account type">
+          <Chip on={kind === "google"} onClick={() => changeKind("google")}>
             Google
           </Chip>
-          <Chip on={kind === "microsoft"} disabled={!!editing} className={editing ? "cursor-default" : undefined} onClick={() => changeKind("microsoft")}>
+          <Chip on={kind === "microsoft"} onClick={() => changeKind("microsoft")}>
             Outlook
           </Chip>
-          <Chip on={kind === "proton"} disabled={!!editing} className={editing ? "cursor-default" : undefined} onClick={() => changeKind("proton")}>
+          <Chip on={kind === "proton"} onClick={() => changeKind("proton")}>
             Proton Mail
           </Chip>
-          <Chip on={kind === "imap"} disabled={!!editing} className={editing ? "cursor-default" : undefined} onClick={() => changeKind("imap")}>
+          <Chip on={kind === "imap"} onClick={() => changeKind("imap")}>
             IMAP
           </Chip>
         </div>
-        {editing && <p className="-mt-1 mb-3 text-xs text-ink3">The kind and the way it signs in stay as they are: another kind is another account.</p>}
 
         <label className={fieldCaption} htmlFor="aa-address">
           Email address
         </label>
-        <input
-          id="aa-address"
-          type="email"
-          autoFocus={!editing?.oauth}
-          autoComplete="off"
-          value={address}
-          placeholder="name@company.com"
-          disabled={!!editing?.oauth}
-          className={fieldBox + (editing?.oauth ? " bg-canvas text-ink2" : "")}
-          onChange={(e) => changeAddress(e.target.value)}
-        />
-        {editing?.oauth && <p className="mt-1 text-xs text-ink3">This is the address you signed in with. To use another, remove the account and add it again.</p>}
+        <input id="aa-address" type="email" autoFocus autoComplete="off" value={address} placeholder="name@company.com" className={fieldBox} onChange={(e) => changeAddress(e.target.value)} />
 
         <div className={`mt-3 grid gap-3 ${guided ? "" : "grid-cols-2"}`}>
           {/* Gmail's password field sits below its instructions instead. Outlook has none. */}
@@ -314,15 +255,7 @@ export function AddAccount() {
               <label className={fieldCaption} htmlFor="aa-password">
                 {kind === "proton" ? "Bridge password" : "Password"}
               </label>
-              <input
-                id="aa-password"
-                type="password"
-                value={password}
-                placeholder={editing ? "Leave empty to keep it" : undefined}
-                onChange={(e) => setPassword(e.target.value)}
-                className={fieldBox}
-                autoComplete="off"
-              />
+              <input id="aa-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={fieldBox} autoComplete="off" />
             </div>
           )}
         </div>
@@ -345,34 +278,19 @@ export function AddAccount() {
             <label className={`${fieldCaption} mt-3`} htmlFor="aa-app-password">
               App password
             </label>
-            <input
-              id="aa-app-password"
-              type="password"
-              value={password}
-              placeholder={editing ? "Leave empty to keep the saved app password" : "abcd efgh ijkl mnop"}
-              onChange={(e) => setPassword(e.target.value)}
-              className={fieldBox}
-              autoComplete="off"
-            />
+            <input id="aa-app-password" type="password" value={password} placeholder="abcd efgh ijkl mnop" onChange={(e) => setPassword(e.target.value)} className={fieldBox} autoComplete="off" />
             <p className="mt-2 text-xs text-ink3">
-              It is stored in your system's password store. You can remove it at any time in your Google account.
-              {!editing && (
-                <>
-                  {" "}
-                  <button type="button" className="underline hover:text-ink" onClick={() => (setGoogleWay("oauth"), setError(""))}>
-                    Advanced: sign in with Google instead
-                  </button>
-                </>
-              )}
+              It is stored in your system's password store. You can remove it at any time in your Google account.{" "}
+              <button type="button" className="underline hover:text-ink" onClick={() => (setGoogleWay("oauth"), setError(""))}>
+                Advanced: sign in with Google instead
+              </button>
             </p>
           </>
         )}
         {kind === "microsoft" && (
           <p className="mt-3 text-[13px] text-ink2">
-            {editing
-              ? "This account signs in with Microsoft in your browser, so its address and servers stay as they are. You can change the name shown with it."
-              : "Your browser opens so you can sign in with Microsoft. OpenWren never sees your password. For Outlook.com, Hotmail, Live and Microsoft 365 addresses."}
-            {!editing && !hasMicrosoftClient && (
+            Your browser opens so you can sign in with Microsoft. OpenWren never sees your password. For Outlook.com, Hotmail, Live and Microsoft 365 addresses.
+            {!hasMicrosoftClient && (
               <>
                 {" "}
                 This copy of OpenWren needs a Microsoft client ID, entered first in{" "}
@@ -384,10 +302,7 @@ export function AddAccount() {
             )}
           </p>
         )}
-        {kind === "google" && oauth && editing && (
-          <p className="mt-3 text-[13px] text-ink2">This account signs in with Google in your browser, so its address and servers stay as they are. You can change the name shown with it.</p>
-        )}
-        {kind === "google" && oauth && !editing && (
+        {kind === "google" && oauth && (
           <p className="mt-3 text-[13px] text-ink2">
             Your browser opens so you can sign in with Google. OpenWren never sees your password.
             {!hasGoogleClient && " This way needs your own Google client ID, entered first in "}
@@ -402,7 +317,7 @@ export function AddAccount() {
             </button>
           </p>
         )}
-        {kind === "imap" && !editing && isProtonAddress(address) && (
+        {kind === "imap" && isProtonAddress(address) && (
           <p className="mt-2 text-xs text-ink2">
             Proton Mail is reached through Proton Mail Bridge.{" "}
             <button type="button" className="text-brand underline" onClick={() => changeKind("proton")}>
@@ -410,7 +325,7 @@ export function AddAccount() {
             </button>
           </p>
         )}
-        {kind === "imap" && !editing && isMicrosoftAddress(address) && (
+        {kind === "imap" && isMicrosoftAddress(address) && (
           <p className="mt-2 text-xs text-ink2">
             Microsoft accepts no password here, only its own sign-in.{" "}
             <button type="button" className="text-brand underline" onClick={() => changeKind("microsoft")}>
@@ -452,23 +367,9 @@ export function AddAccount() {
         )}
 
         <div className="mt-4 flex justify-end gap-2">
-          <Button onClick={dismiss} disabled={busy && !!editing}>
-            Cancel
-          </Button>
+          <Button onClick={close}>Cancel</Button>
           <Button variant="primary" type="submit">
-            {busy
-              ? editing
-                ? "Saving…"
-                : oauth
-                  ? "Waiting for the browser…"
-                  : "Checking…"
-              : editing
-                ? "Save changes"
-                : kind === "microsoft"
-                  ? "Sign in with Microsoft"
-                  : oauth
-                    ? "Sign in with Google"
-                    : "Add account"}
+            {busy ? (oauth ? "Waiting for the browser…" : "Checking…") : kind === "microsoft" ? "Sign in with Microsoft" : oauth ? "Sign in with Google" : "Add account"}
           </Button>
         </div>
       </form>

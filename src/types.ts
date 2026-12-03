@@ -10,8 +10,6 @@ export interface Account {
   address: string;
   displayName: string;
   kind: AccountKind;
-  /** Moves on with every written edit, so a form that went out of date can be refused. */
-  rev: number;
   /** The mail server whose sender checks this account trusts; null until enough mail has been seen. */
   authServer: string | null;
   /** True when it signs in in the browser, so its address and servers are the provider's. */
@@ -111,12 +109,9 @@ export interface NewAccount {
   smtp: ServerSettings | null;
 }
 
-/** An account changed in the settings form. An empty password keeps the saved one. */
+/** An account changed in the edit form. An empty password keeps the saved one. */
 export interface AccountUpdate {
-  address: string;
   displayName: string;
-  /** The revision the account had when the form was opened. */
-  rev: number;
   password: string;
   imap: ServerSettings | null;
   smtp: ServerSettings | null;
@@ -224,8 +219,7 @@ export type MoveTarget = { folderId: number } | { role: "archive" | "trash" | "j
 
 export interface Progress {
   accountId: number;
-  /** "paused" once repeated failures made OpenWren stop trying until the user asks. */
-  phase: "folders" | "headers" | "bodies" | "idle" | "error" | "paused";
+  phase: "folders" | "headers" | "bodies" | "idle" | "error";
   done: number;
   total: number;
   message: string;
