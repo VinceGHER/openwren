@@ -177,6 +177,8 @@ export function Composer({ className }: { className: string }) {
   const send = useStore((s) => s.send);
   const saveDraft = useStore((s) => s.saveDraft);
   const deleteDraft = useStore((s) => s.deleteDraft);
+  // A draft selected in the list is shown without the cursor in it, so the list keys still work.
+  const [focus] = useState(() => useStore.getState().composeFocus);
 
   const [accountId, setAccountId] = useState(draft.accountId);
   const [to, setTo] = useState(draft.to);
@@ -277,6 +279,14 @@ export function Composer({ className }: { className: string }) {
     closeCompose();
   }
 
+  // Delete in the draft list discards the open draft the same way, after any save under way.
+  const discardRef = useRef(discard);
+  discardRef.current = discard;
+  useEffect(() => {
+    useStore.setState({ discardOpenDraft: () => discardRef.current() });
+    return () => useStore.setState({ discardOpenDraft: null });
+  }, []);
+
   async function attach() {
     try {
       const picked = await backend.pickFiles();
@@ -354,7 +364,7 @@ export function Composer({ className }: { className: string }) {
           </button>
         )}
       </label>
-      <Recipients name="To" value={to} onChange={edited(setTo)} autoFocus={draft.to === ""} />
+      <Recipients name="To" value={to} onChange={edited(setTo)} autoFocus={focus && draft.to === ""} />
       {showCopies && (
         <>
           <Recipients name="Cc" value={cc} onChange={edited(setCc)} />
@@ -417,7 +427,7 @@ export function Composer({ className }: { className: string }) {
         className="mt-2.5 min-h-40 flex-1"
         label="Message"
         initial={draft.html}
-        autoFocus={draft.to !== ""}
+        autoFocus={focus && draft.to !== ""}
         onChange={(value) => {
           if (value === html.current) return; // the editor also reports its starting text
           html.current = value;

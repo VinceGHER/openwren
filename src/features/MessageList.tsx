@@ -102,17 +102,56 @@ function Row({ m, now, query, onMenu }: { m: MessageSummary; now: Date; query: s
   );
 }
 
-/** A draft kept on this computer. Clicking it opens the composer again. */
-function DraftRow({ d, now }: { d: StoredDraft; now: Date }) {
+/**
+ * A draft kept on this computer. Clicking it shows it in the composer; the row keeps the
+ * keyboard, so the keys work as for mail: Delete discards it and selects the next draft,
+ * the arrows move between drafts, and Enter on the open draft (or clicking into the text) edits it.
+ * `prev` and `next` are the neighbouring drafts in the list.
+ */
+function DraftRow({ d, now, prev, next }: { d: StoredDraft; now: Date; prev?: number; next?: number }) {
   const open = useStore((s) => s.draft?.id === d.id);
   const { openDraft, deleteDraft } = useStore.getState();
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    row.current?.focus({ preventScroll: true });
+    row.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+
+  /** Delete this draft, then select a neighbour, unless something else was opened meanwhile. */
+  async function remove() {
+    const neighbour = next ?? prev;
+    const { folderId, discardOpenDraft } = useStore.getState();
+    // The open draft is discarded by the composer, which knows about unsaved typing.
+    await (open && discardOpenDraft ? discardOpenDraft() : deleteDraft(d.id));
+    const s = useStore.getState();
+    if (neighbour !== undefined && !s.draft && s.messageId === null && s.folderId === folderId) s.openDraft(neighbour);
+  }
+
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "Enter") {
+      // On the open draft, put the cursor in the composer's text.
+      if (open) document.querySelector<HTMLElement>('[aria-label="New message"] .ProseMirror')?.focus();
+      else openDraft(d.id);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const neighbour = e.key === "ArrowDown" ? next : prev;
+      if (neighbour !== undefined) openDraft(neighbour);
+    } else if (e.key === "Delete") {
+      void remove();
+    } else return;
+    // These keys are the list's: keep them from the window's mail shortcuts.
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
   return (
     <div
+      ref={row}
       role="option"
       aria-selected={open}
       tabIndex={0}
       onClick={() => openDraft(d.id)}
-      onKeyDown={(e) => e.key === "Enter" && openDraft(d.id)}
+      onKeyDown={onKeyDown}
       style={{ paddingTop: "var(--row-pad)", paddingBottom: "var(--row-pad)" }}
       className={`group relative flex cursor-default gap-3 border-b border-edge px-4 ${open ? "bg-sel" : "hover:bg-hover"}`}
     >
@@ -263,8 +302,8 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
         {drafts.length > 0 && (
           <div>
             <div className="border-b border-edge px-4 pt-3 pb-2 text-xs text-ink3">Written here</div>
-            {drafts.map((d) => (
-              <DraftRow key={d.id} d={d} now={now} />
+            {drafts.map((d, i) => (
+              <DraftRow key={d.id} d={d} now={now} prev={drafts[i - 1]?.id} next={drafts[i + 1]?.id} />
             ))}
           </div>
         )}
