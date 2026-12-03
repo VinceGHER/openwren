@@ -109,6 +109,8 @@ interface State {
   sendPreview: (AiPreview & { answer: (send: boolean) => void }) | null;
   /** A past request with the text that was sent, while it is being read. */
   sentShown: AiSent | null;
+  /** A question asked of the mailbox, with its answer once that has arrived. The list shows its sources. */
+  answer: { question: string; busy: boolean; result: AiAnswer | null } | null;
   /** User preferences, as stored (all strings). */
   settings: Record<string, string>;
 
@@ -183,6 +185,10 @@ interface State {
   /** Opens the text of a past request. */
   showSent: (requestId: number) => Promise<void>;
   closeSent: () => void;
+  /** Answers a question from the mail that matches it. */
+  ask: (question: string) => Promise<void>;
+  /** Back to an ordinary search for the same words. */
+  closeAnswer: () => void;
 }
 
 export const noFilters: SearchFilters = { accountId: null, hasAttachment: false, date: "any", after: null, before: null };
@@ -303,7 +309,12 @@ export const useStore = create<State>((set, get) => {
   /** Load the list for the current folder, tab and search. */
   async function loadList(keepLength: boolean) {
     const request = ++listRequest;
-    const { query, filters } = get();
+    const { query, filters, answer } = get();
+    // An answered question lists the messages the answer came from.
+    if (answer?.result && answer.question === query.trim()) {
+      set({ items: answer.result.sources, pinned: [], hasMore: false });
+      return;
+    }
     if (query.trim()) {
       const items = await backend.search(query, filters);
       if (request === listRequest) set({ items, pinned: [], hasMore: false });
@@ -406,6 +417,7 @@ export const useStore = create<State>((set, get) => {
     whatsNew: null,
     sendPreview: null,
     sentShown: null,
+    answer: null,
 
     init: async () => {
       if (started) return; // React's strict mode runs effects twice in development
@@ -559,7 +571,8 @@ export const useStore = create<State>((set, get) => {
     // The search box waits for a pause in typing before it calls this, so the search starts at once.
     setQuery: (query) => {
       const wasSearching = get().query.trim() !== "";
-      set({ query });
+      // Other words are another search: the answer to the earlier question goes.
+      set(get().answer?.question === query.trim() ? { query } : { query, answer: null });
       if (!query.trim()) {
         if (wasSearching) {
           set({ filters: noFilters, messageId: null, selected: [], detail: null, thread: [], items: [], pinned: [] });
@@ -864,6 +877,29 @@ export const useStore = create<State>((set, get) => {
     },
 
     closeSent: () => set({ sentShown: null }),
+
+    ask: async (question) => {
+      const asked = question.trim();
+      if (!asked) return;
+      get().closeMessage();
+      set({ query: asked, answer: { question: asked, busy: true, result: null } });
+      let result: AiAnswer | null = null;
+      try {
+        result = await get().runAi({ kind: "ask", question: asked });
+      } catch (e) {
+        get().showToast(errorText(e));
+      }
+      // Another question, or a search, may have replaced this one while it was out.
+      if (get().answer?.question !== asked) return;
+      if (!result) return get().closeAnswer();
+      set({ answer: { question: asked, busy: false, result } });
+      await loadList(false);
+    },
+
+    closeAnswer: () => {
+      set({ answer: null });
+      void loadList(false);
+    },
 
     dismissWhatsNew: () => {
       const news = get().whatsNew;

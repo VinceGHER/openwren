@@ -116,6 +116,8 @@ function Model() {
       <p className={note}>One or two sentences above a conversation, when you click "Summarise".</p>
       <OnOff label="Write and rewrite" on={settings.ai_write !== "off"} onChange={(on) => void setSetting("ai_write", on ? "on" : "off")} />
       <p className={note}>A draft from a short note with "Write for me", and a change to text you select while writing. You always press Send yourself.</p>
+      <OnOff label="Ask your mailbox" on={settings.ai_ask !== "off"} onChange={(on) => void setSetting("ai_ask", on ? "on" : "off")} />
+      <p className={note}>Three words or more in the search box are read as a question, asked when you press Enter. The search runs on this computer; only the few messages it finds go to the model.</p>
     </>
   );
 }

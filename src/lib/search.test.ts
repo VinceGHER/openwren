@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageDetail, SearchFilters } from "../types";
-import { fileSize, highlight, searchMessages, worthSearching } from "./search";
+import { fileSize, highlight, isQuestion, searchMessages, worthSearching } from "./search";
 import { daysAgo, groupLabel, shortTime, useTwelveHourClock } from "./dates";
 import { guessHost } from "../features/AddAccount";
 import { completeAt, completeWith, lastToken, looksComplete, tokenAt } from "../features/Composer";
@@ -89,6 +89,19 @@ describe("worthSearching", () => {
   });
   it("searches one character of a script that writes a word per character", () => {
     expect(worthSearching("税")).toBe(true);
+  });
+});
+
+describe("isQuestion", () => {
+  it("takes three words or more for a question", () => {
+    expect(isQuestion("stripe")).toBe(false);
+    expect(isQuestion("stripe payout")).toBe(false);
+    expect(isQuestion("  when is my Stripe payout due?  ")).toBe(true);
+  });
+  it("leaves a search with a filter alone, however long", () => {
+    expect(isQuestion("from:stripe payout schedule")).toBe(false);
+    expect(isQuestion("payout schedule has:attachment before:2024-01-31")).toBe(false);
+    expect(isQuestion("meeting at 10:30 tomorrow")).toBe(true);
   });
 });
 

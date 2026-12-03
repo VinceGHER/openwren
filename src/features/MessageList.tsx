@@ -9,7 +9,8 @@ import type { MessageSummary, StoredDraft } from "../types";
 import { messageMenu } from "./actions";
 import { SearchChips } from "./SearchChips";
 import { MOD, mod } from "../lib/keys";
-import { worthSearching } from "../lib/search";
+import { isQuestion, worthSearching } from "../lib/search";
+import { aiOn } from "../lib/ai";
 
 /** How long typing must pause before the search runs. */
 const TYPING_PAUSE_MS = 250;
@@ -221,6 +222,12 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
   }, [committed]);
   useEffect(() => () => clearTimeout(pause.current), []);
   const only = useStore((s) => s.only);
+  // Three words or more are a question, asked on Enter and never while typing.
+  const answer = useStore((s) => s.answer);
+  const ask = useStore((s) => s.ask);
+  const closeAnswer = useStore((s) => s.closeAnswer);
+  const showingMessage = useStore((s) => s.messageId !== null);
+  const asks = useStore((s) => aiOn(s.settings, "ask")) && isQuestion(typed);
   const setOnly = useStore((s) => s.setOnly);
   const search = useRef<HTMLInputElement>(null);
   // Ctrl+K (or Ctrl+E, as in Outlook) jumps to search, back from the open message if it covers the list.
@@ -280,7 +287,10 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
             onChange={(e) => type(e.target.value)}
             onKeyDown={(e) => {
               // Enter searches now, also for a single letter; Escape leaves the search.
-              if (e.key === "Enter") commit(typed);
+              if (e.key === "Enter") {
+                commit(typed);
+                if (asks) void ask(typed);
+              }
               if (e.key === "Escape") type("");
             }}
             placeholder="Search mail"
@@ -288,6 +298,7 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
             aria-label="Search mail"
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink3"
           />
+          {asks && !answer && <span className="flex-none rounded-md bg-soft px-1.5 py-0.5 text-[11px] whitespace-nowrap text-on-soft">Enter to ask</span>}
           {typed ? (
             <button type="button" aria-label="Clear search" className="flex-none text-ink3 hover:text-ink" onClick={() => type("")}>
               <IconX size={16} />
@@ -297,7 +308,19 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
           )}
         </label>
         </div>
-        {query ? (
+        {answer ? (
+          <div className="mt-2 flex items-center gap-2 text-xs text-ink2">
+            <span className="min-w-0 flex-1 truncate">{answer.busy ? "Looking through your mail…" : answer.result?.held ? "Nothing was sent" : `${items.length} ${items.length === 1 ? "message" : "messages"} used for the answer`}</span>
+            {showingMessage && (
+              <button type="button" className="flex-none text-brand hover:underline" onClick={() => useStore.getState().closeMessage()}>
+                Show the answer
+              </button>
+            )}
+            <button type="button" className="h-6 flex-none rounded-full border border-edge px-2.5 hover:bg-hover" onClick={closeAnswer}>
+              Search instead
+            </button>
+          </div>
+        ) : query ? (
           <>
             <SearchChips />
             <div className="mt-2 flex items-baseline text-xs text-ink2">

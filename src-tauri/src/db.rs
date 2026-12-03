@@ -508,6 +508,30 @@ pub fn search(conn: &Connection, query: &str, filters: &SearchFilters, now: chro
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The messages that best match any of `words`, best match first, for answering a question
+/// from mail. Deleted mail, junk and drafts are left out; a message filed in several folders is listed once.
+pub fn search_ranked(conn: &Connection, words: &[String], limit: u32) -> Result<Vec<MessageSummary>> {
+    if words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let any = words.iter().map(|word| format!("\"{}\"*", word.replace('"', "\"\""))).collect::<Vec<_>>().join(" OR ");
+    // The index ranks; the folders are checked after, one message at a time, since a ranked
+    // query cannot also group the copies of a message.
+    let mut ranked = conn.prepare("SELECT rowid FROM search_index WHERE search_index MATCH ?1 ORDER BY rank LIMIT ?2")?;
+    let ids: Vec<i64> = ranked.query_map(params![any, 4 * limit], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut one = conn.prepare(&format!("{SUMMARY} WHERE m.id = ?1 AND f.role NOT IN ('trash', 'junk', 'drafts') LIMIT 1"))?;
+    let mut found = Vec::new();
+    for id in ids {
+        if let Some(message) = one.query_row([id], summary).optional()? {
+            found.push(message);
+            if found.len() == limit as usize {
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
 pub fn message_detail(conn: &Connection, id: i64) -> Result<MessageDetail> {
     let sql = format!("{SUMMARY} WHERE m.id = ?1 LIMIT 1");
     let summary = conn.query_row(&sql, [id], summary)?;

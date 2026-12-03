@@ -244,7 +244,8 @@ export type AiRequestInput =
   | { kind: "summary"; messageId: number; warned: boolean }
   | { kind: "reply"; messageId: number; note: string; warned: boolean; signed: boolean }
   | { kind: "draft"; accountId: number; to: string; note: string; signed: boolean }
-  | { kind: "rewrite"; text: string; instruction: string };
+  | { kind: "rewrite"; text: string; instruction: string }
+  | { kind: "ask"; question: string };
 
 export interface AiAnswer {
   text: string;
@@ -254,6 +255,8 @@ export interface AiAnswer {
   requestId: number;
   /** Why nothing was sent: a rule held the message back. */
   held: string | null;
+  /** The messages an answer is drawn from; "[1]" in the text is the first of them. */
+  sources: MessageSummary[];
 }
 
 /** What a request would send, before it is sent. */

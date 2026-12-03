@@ -28,6 +28,7 @@ import type { MenuItem } from "../components/ui";
 import { longTime, shortTime } from "../lib/dates";
 import { InlineReply } from "./InlineReply";
 import { SummaryBar } from "./ai/SummaryBar";
+import { AnswerPane } from "./ai/AnswerPane";
 import { aiOn } from "../lib/ai";
 import { authProblem, cleanMail, nameProblem, senderConfirmed } from "../lib/privacy";
 import { fileSize } from "../lib/search";
@@ -206,6 +207,7 @@ export function ReadingPane() {
   const blockTrackers = useStore((s) => s.settings.block_trackers !== "off");
   const warn = useStore((s) => s.settings.phishing_warnings !== "off");
   const summaries = useStore((s) => aiOn(s.settings, "summaries"));
+  const answered = useStore((s) => s.answer !== null);
   const authServer = useStore((s) => s.accounts.find((a) => a.id === s.detail?.accountId)?.authServer);
   const isDraft = useStore((s) => s.folders.find((f) => f.id === s.detail?.folderId)?.role === "drafts");
   const editDraft = useStore((s) => s.editDraft);
@@ -216,6 +218,8 @@ export function ReadingPane() {
   const now = useMemo(() => new Date(), [m]);
 
   if (draft) return <Composer key={`${draft.id ?? "new"}-${draft.inReplyTo}-${draft.subject}`} className={shell} />;
+  // The answer to a question fills the pane until one of its sources is opened.
+  if (answered && messageId === null && selectedCount <= 1) return <AnswerPane className={shell} />;
   if (ready && !hasAccounts) {
     return (
       <Centered>

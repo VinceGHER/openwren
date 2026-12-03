@@ -1,6 +1,6 @@
 import { searchMessages } from "../lib/search";
 import { neverSendList } from "../lib/ai";
-import type { Account, AiAnswer, AiRequestInput, AiSent, Flags, Folder, FolderRole, LocalDraft, MessageDetail, Rule, SavedSignature, SignatureDefaults } from "../types";
+import type { Account, AiAnswer, AiRequestInput, AiSent, MessageSummary, Flags, Folder, FolderRole, LocalDraft, MessageDetail, Rule, SavedSignature, SignatureDefaults } from "../types";
 import type { Backend } from "./index";
 
 /**
@@ -276,8 +276,14 @@ const aiHost = () => {
   }
 };
 /** The sample version of the engine's rules: only the never-send list and the interface's warning. */
-function aiPrepare(request: AiRequestInput): { subject: string; text: string; held: string | null } {
+function aiPrepare(request: AiRequestInput): { subject: string; text: string; held: string | null; sources?: MessageSummary[] } {
   if (request.kind === "draft") return { subject: request.note, text: `The writer's note: ${request.note}\nTo: ${request.to.replace(/[^\s<>]+@[^\s<>]+/g, "[EMAIL_1]")}`, held: null };
+  if (request.kind === "ask") {
+    const words = request.question.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+    const found = messages.filter((m) => words.some((w) => `${m.subject} ${m.plain} ${m.fromName}`.toLowerCase().includes(w))).slice(0, 3);
+    if (found.length === 0) return { subject: request.question, text: "", held: "No mail on this computer that may be sent matches this question, so nothing was sent.", sources: [] };
+    return { subject: request.question, text: `The question: ${request.question}\n\nThe mail:\n\n${found.map((m, i) => `[${i + 1}] From: ${m.fromName}\nSubject: ${m.subject}\n\n${m.plain}`).join("\n\n---\n\n")}`, held: null, sources: found.map(named) };
+  }
   if (request.kind === "rewrite") return { subject: request.instruction, text: `The instruction: ${request.instruction}\n\nThe text:\n\n${request.text}`, held: null };
   const m = find(request.messageId);
   if (!m) return { subject: "", text: "", held: "This message is no longer here." };
@@ -295,6 +301,7 @@ const aiCanned: Record<AiRequestInput["kind"], string> = {
   reply: "Hi,\n\nThanks for your message. This is a sample reply written from your note; the browser preview has no model.\n\nBest regards,\nKaty",
   draft: "Subject: Sample subject\n\nHi,\n\nThis is a sample mail written from your note; the browser preview has no model.\n\nBest regards,\nKaty",
   rewrite: "This is the sample rewrite of the selected text.",
+  ask: "This is a sample answer, since the browser preview has no model. The first message found says the most [1], and a second one adds to it [2].",
 };
 const outbox = new Map<number, ReturnType<typeof setTimeout>>();
 let nextLocal = 100;
@@ -557,13 +564,13 @@ export const sampleBackend: Backend = {
     return { host: aiHost(), text: held ? "" : text, held };
   },
   aiRun: async (request) => {
-    const { subject, text, held } = aiPrepare(request);
+    const { subject, text, held, sources = [] } = aiPrepare(request);
     const id = aiSent.length + 1;
     aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: request.kind, subject, host: held ? "" : aiHost(), result: held ? "held" : "sent", reason: held ?? "" }, text: held ? "" : text });
-    if (held) return { text: "", subject: null, requestId: id, held };
+    if (held) return { text: "", subject: null, requestId: id, held, sources: [] };
     await new Promise((done) => setTimeout(done, 600)); // long enough to see the waiting state
     const [first, ...rest] = aiCanned[request.kind].split("\n\n");
-    const answer: AiAnswer = request.kind === "draft" ? { text: rest.join("\n\n"), subject: first.replace("Subject: ", ""), requestId: id, held: null } : { text: aiCanned[request.kind], subject: null, requestId: id, held: null };
+    const answer: AiAnswer = request.kind === "draft" ? { text: rest.join("\n\n"), subject: first.replace("Subject: ", ""), requestId: id, held: null, sources: [] } : { text: aiCanned[request.kind], subject: null, requestId: id, held: null, sources };
     if (request.kind === "summary") aiSummaries.set(request.messageId, answer);
     return answer;
   },
