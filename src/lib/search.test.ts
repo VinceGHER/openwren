@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageDetail, SearchFilters } from "../types";
-import { fileSize, highlight, searchMessages } from "./search";
+import { fileSize, highlight, searchMessages, worthSearching } from "./search";
 import { daysAgo, groupLabel, shortTime, useTwelveHourClock } from "./dates";
 import { guessHost } from "../features/AddAccount";
 import { completeAt, completeWith, lastToken, looksComplete, tokenAt } from "../features/Composer";
@@ -78,6 +78,17 @@ describe("searchMessages", () => {
   it("filters by account and attachment", () => {
     expect(searchMessages(all, "invoice", { ...none, accountId: 2 }, now).map((m) => m.tag)).toEqual(["y3"]);
     expect(searchMessages(all, "invoice", { ...none, hasAttachment: true }, now).map((m) => m.tag)).toEqual(["y1"]);
+  });
+});
+
+describe("worthSearching", () => {
+  it("waits for a second letter", () => {
+    expect(worthSearching("")).toBe(false);
+    expect(worthSearching(" a ")).toBe(false);
+    expect(worthSearching("ab")).toBe(true);
+  });
+  it("searches one character of a script that writes a word per character", () => {
+    expect(worthSearching("税")).toBe(true);
   });
 });
 

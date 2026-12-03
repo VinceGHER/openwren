@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Typing in the search box is smoother on a large mailbox: the search runs when you pause for a quarter of a second or press Enter, and a single letter no longer starts a search.
 - An account can be changed in Settings, Accounts: the pencil beside it opens a form with its name, password, ports and outgoing server, and its mail, folders and place in the list stay. The address and the incoming server are the mailbox itself, so another one is still added as a new account; a Google or Microsoft account changes only its name.
 - An account that cannot sync now waits longer after each failure: 30 seconds, 2 minutes, 10 minutes, then an hour between attempts. "Check now" in Settings, "Try again" in the sync status and "Sync now" retry at once; saving a draft does not restart a failing account.
 - OpenWren works in a narrow window, such as half a laptop screen in a tiling window manager. Below 900 px the folder pane becomes a drawer behind a "Folders" button; below 640 px the list and the open message take turns, with a "Back" button. The smallest window width is 480 px instead of 900 px, so the window is no longer squeezed and clicks land where they should (#59).

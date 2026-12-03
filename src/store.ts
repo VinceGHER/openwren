@@ -177,7 +177,6 @@ export const noFilters: SearchFilters = { accountId: null, hasAttachment: false,
 // Only the latest request of each kind may write its result.
 let listRequest = 0;
 let detailRequest = 0;
-let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let toastId = 0;
@@ -542,10 +541,10 @@ export const useStore = create<State>((set, get) => {
       if (next) void get().selectMessage(next.id);
     },
 
+    // The search box waits for a pause in typing before it calls this, so the search starts at once.
     setQuery: (query) => {
       const wasSearching = get().query.trim() !== "";
       set({ query });
-      clearTimeout(searchTimer);
       if (!query.trim()) {
         if (wasSearching) {
           set({ filters: noFilters, messageId: null, selected: [], detail: null, thread: [], items: [], pinned: [] });
@@ -553,7 +552,7 @@ export const useStore = create<State>((set, get) => {
         }
         return;
       }
-      searchTimer = setTimeout(() => void loadList(false), 150);
+      void loadList(false);
     },
 
     setFilters: (change) => {

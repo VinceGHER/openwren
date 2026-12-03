@@ -9,6 +9,10 @@ import type { MessageSummary, StoredDraft } from "../types";
 import { messageMenu } from "./actions";
 import { SearchChips } from "./SearchChips";
 import { MOD, mod } from "../lib/keys";
+import { worthSearching } from "../lib/search";
+
+/** How long typing must pause before the search runs. */
+const TYPING_PAUSE_MS = 250;
 
 /** Drag-and-drop type for message ids dragged onto a folder. */
 export const DRAG_TYPE = "application/x-openwren-messages";
@@ -189,9 +193,33 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
   const folderId = useStore((s) => s.folderId);
   const folder = useMemo(() => currentFolder({ folders, folderId }), [folders, folderId]);
   const allDrafts = useStore((s) => s.drafts);
-  const typed = useStore((s) => s.query);
-  const query = typed.trim();
+  const committed = useStore((s) => s.query);
+  const query = committed.trim();
   const setQuery = useStore((s) => s.setQuery);
+  // What is typed stays in this box. The store, which every pane reads, hears of it after
+  // a pause in typing or on Enter, so a keystroke redraws the box and nothing else.
+  const [typed, setTyped] = useState(committed);
+  const sent = useRef(committed);
+  const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const commit = (text: string) => {
+    clearTimeout(pause.current);
+    sent.current = text;
+    setQuery(text);
+  };
+  const type = (text: string) => {
+    setTyped(text);
+    if (!text.trim()) return commit("");
+    clearTimeout(pause.current);
+    pause.current = setTimeout(() => commit(worthSearching(text) ? text : ""), TYPING_PAUSE_MS);
+  };
+  // The search was changed elsewhere (choosing a folder clears it): show that.
+  useEffect(() => {
+    if (committed === sent.current) return;
+    clearTimeout(pause.current);
+    sent.current = committed;
+    setTyped(committed);
+  }, [committed]);
+  useEffect(() => () => clearTimeout(pause.current), []);
   const only = useStore((s) => s.only);
   const setOnly = useStore((s) => s.setOnly);
   const search = useRef<HTMLInputElement>(null);
@@ -249,15 +277,19 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
           <input
             ref={search}
             value={typed}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            onChange={(e) => type(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter searches now, also for a single letter; Escape leaves the search.
+              if (e.key === "Enter") commit(typed);
+              if (e.key === "Escape") type("");
+            }}
             placeholder="Search mail"
             title="Try from:name, has:attachment or before:2024-01-31"
             aria-label="Search mail"
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink3"
           />
           {typed ? (
-            <button type="button" aria-label="Clear search" className="flex-none text-ink3 hover:text-ink" onClick={() => setQuery("")}>
+            <button type="button" aria-label="Clear search" className="flex-none text-ink3 hover:text-ink" onClick={() => type("")}>
               <IconX size={16} />
             </button>
           ) : (
