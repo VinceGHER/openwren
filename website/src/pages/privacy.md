@@ -20,6 +20,7 @@ OpenWren keeps your mail on your computer. This page lists every network request
 | Anonymous usage request | Once a day, only if you chose to be counted | `stats.openwren.app` |
 | Looking for a new version | A few times a day, unless you switch it off | `packages.openwren.app` |
 | Installing an update | Only when you click "Install and restart" (AppImage, Windows, macOS) | `packages.openwren.app` |
+| A summary from a model | Only if you entered a model server in Settings, AI, and only when you click "Summarise" | The model server you entered |
 
 There are no others. Sender logos for well-known companies are bundled with the app and are not fetched online.
 

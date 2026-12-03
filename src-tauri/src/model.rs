@@ -323,6 +323,25 @@ pub struct Progress {
     pub message: String,
 }
 
+/// One request to a model, as listed in Settings. Its text is fetched separately.
+#[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiRequest {
+    pub id: i64,
+    /// Unix seconds, UTC.
+    pub at: i64,
+    /// "summary", "reply", "draft", "rewrite" or "ask".
+    pub kind: String,
+    /// What it was about: a message's subject, or the question asked.
+    pub subject: String,
+    /// The server it went to; empty when held back.
+    pub host: String,
+    /// "sent" or "held".
+    pub result: String,
+    /// Why it was held back.
+    pub reason: String,
+}
+
 /// How an account proves who it is: a password, or an OAuth access token.
 pub enum Secret {
     Password(String),

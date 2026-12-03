@@ -1,4 +1,4 @@
-import { IconAlertCircle, IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPencil, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconAlertCircle, IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPencil, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconWand, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import logo from "../../src-tauri/icons/128x128.png";
 import { backend, errorText } from "../backend";
@@ -13,6 +13,7 @@ import type { SettingsPage } from "../store";
 import type { Rule, SavedSignature } from "../types";
 import { statusText } from "./FolderPane";
 import { imageSenders } from "./HtmlBody";
+import { AiSettings } from "./ai/AiSettings";
 
 const pages: [SettingsPage, string, typeof IconBell][] = [
   ["accounts", "Accounts", IconUserCircle],
@@ -21,6 +22,7 @@ const pages: [SettingsPage, string, typeof IconBell][] = [
   ["sync", "Sync and storage", IconCloudDownload],
   ["appearance", "Appearance", IconPalette],
   ["privacy", "Privacy", IconShieldLock],
+  ["ai", "AI", IconWand],
   ["rules", "Rules", IconFilter],
   ["notifications", "Notifications", IconBell],
   ["startup", "Startup and tray", IconPower],
@@ -1047,6 +1049,7 @@ const content: Record<SettingsPage, () => React.ReactNode> = {
   sync: Sync,
   appearance: Appearance,
   privacy: Privacy,
+  ai: AiSettings,
   rules: Rules,
   notifications: Notifications,
   startup: Startup,

@@ -1,5 +1,6 @@
 import { searchMessages } from "../lib/search";
-import type { Account, Flags, Folder, FolderRole, LocalDraft, MessageDetail, Rule, SavedSignature, SignatureDefaults } from "../types";
+import { neverSendList } from "../lib/ai";
+import type { Account, AiAnswer, AiRequestInput, AiSent, Flags, Folder, FolderRole, LocalDraft, MessageDetail, Rule, SavedSignature, SignatureDefaults } from "../types";
 import type { Backend } from "./index";
 
 /**
@@ -263,6 +264,38 @@ let defaults: SignatureDefaults[] = [
 ];
 let rules: Rule[] = [{ id: 1, name: "Train deals to Archive", enabled: true, fromContains: "trainline", subjectContains: "", action: "move", target: "Archive" }];
 const settings = new Map<string, string>();
+
+// The preview has no model. Requests are answered with fixed text, so every AI screen can be looked at.
+const aiSent: AiSent[] = [];
+const aiSummaries = new Map<number, AiAnswer>();
+const aiHost = () => {
+  try {
+    return new URL(settings.get("ai_server") ?? "").hostname;
+  } catch {
+    return "";
+  }
+};
+/** The sample version of the engine's rules: only the never-send list and the interface's warning. */
+function aiPrepare(request: AiRequestInput): { subject: string; text: string; held: string | null } {
+  if (request.kind === "draft") return { subject: request.note, text: `The writer's note: ${request.note}\nTo: ${request.to.replace(/[^\s<>]+@[^\s<>]+/g, "[EMAIL_1]")}`, held: null };
+  if (request.kind === "rewrite") return { subject: request.instruction, text: `The instruction: ${request.instruction}\n\nThe text:\n\n${request.text}`, held: null };
+  const m = find(request.messageId);
+  if (!m) return { subject: "", text: "", held: "This message is no longer here." };
+  const domain = m.fromAddress.split("@")[1] ?? "";
+  const listed = neverSendList(settings.get("ai_never_send")).find(
+    (n) => (n.kind === "sender" && n.value === m.fromAddress.toLowerCase()) || (n.kind === "domain" && (domain === n.value || domain.endsWith(`.${n.value}`))) || (n.kind === "folder" && n.value === m.folderId) || (n.kind === "account" && n.value === m.accountId),
+  );
+  const held = listed ? `${listed.kind === "sender" || listed.kind === "domain" ? listed.value : listed.kind === "folder" ? "This folder" : "This account"} is on your never-send list, so nothing from this message goes to a model.` : request.warned ? "This message carries a warning, so it is not sent to a model." : null;
+  const body = m.plain.replace(/[^\s<>]+@[^\s<>]+\.[a-z]+/gi, "[EMAIL_1]");
+  const note = request.kind === "reply" ? `The writer's note: ${request.note}\n\n` : "";
+  return { subject: m.subject, text: `${note}From: ${m.fromName}\nSubject: ${m.subject}\n\n${body}`, held };
+}
+const aiCanned: Record<AiRequestInput["kind"], string> = {
+  summary: "This is a sample summary: the sender shares an update and asks you to have a look. The browser preview has no model, so the text is always the same.",
+  reply: "Hi,\n\nThanks for your message. This is a sample reply written from your note; the browser preview has no model.\n\nBest regards,\nKaty",
+  draft: "Subject: Sample subject\n\nHi,\n\nThis is a sample mail written from your note; the browser preview has no model.\n\nBest regards,\nKaty",
+  rewrite: "This is the sample rewrite of the selected text.",
+};
 const outbox = new Map<number, ReturnType<typeof setTimeout>>();
 let nextLocal = 100;
 let drafts: LocalDraft[] = [];
@@ -512,6 +545,31 @@ export const sampleBackend: Backend = {
   setSetting: async (key, value) => {
     settings.set(key, value);
   },
+
+  aiStatus: async () => ({ configured: !!settings.get("ai_server") && !!settings.get("ai_model"), host: aiHost(), hasKey: settings.has("ai_key") }),
+  aiSetKey: async (key) => {
+    if (key.trim()) settings.set("ai_key", "set");
+    else settings.delete("ai_key");
+  },
+  aiTest: async () => `${aiHost() || "The sample server"} answered with the model ${settings.get("ai_model") ?? ""}.`,
+  aiPreview: async (request) => {
+    const { text, held } = aiPrepare(request);
+    return { host: aiHost(), text: held ? "" : text, held };
+  },
+  aiRun: async (request) => {
+    const { subject, text, held } = aiPrepare(request);
+    const id = aiSent.length + 1;
+    aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: request.kind, subject, host: held ? "" : aiHost(), result: held ? "held" : "sent", reason: held ?? "" }, text: held ? "" : text });
+    if (held) return { text: "", subject: null, requestId: id, held };
+    await new Promise((done) => setTimeout(done, 600)); // long enough to see the waiting state
+    const [first, ...rest] = aiCanned[request.kind].split("\n\n");
+    const answer: AiAnswer = request.kind === "draft" ? { text: rest.join("\n\n"), subject: first.replace("Subject: ", ""), requestId: id, held: null } : { text: aiCanned[request.kind], subject: null, requestId: id, held: null };
+    if (request.kind === "summary") aiSummaries.set(request.messageId, answer);
+    return answer;
+  },
+  aiSummary: async (messageId) => aiSummaries.get(messageId) ?? null,
+  aiRequests: async (limit) => ({ sent: aiSent.filter((s) => s.request.result === "sent").length, held: aiSent.filter((s) => s.request.result === "held").length, list: aiSent.map((s) => s.request).reverse().slice(0, limit) }),
+  aiRequest: async (id) => aiSent.find((s) => s.request.id === id) ?? null,
 
   openLink: async (url) => {
     window.open(url, "_blank", "noopener");

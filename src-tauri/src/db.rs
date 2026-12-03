@@ -990,6 +990,55 @@ pub fn delete_rule(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+// ---------- AI requests, summaries, notes on contacts ----------
+
+/// How long a request stays in the list of what was sent.
+const AI_REQUESTS_KEPT: i64 = 30 * 86_400;
+
+/// Record one request to a model, sent or held back, and drop those older than 30 days.
+pub fn log_ai_request(conn: &Connection, now: i64, request: &AiRequest, sent_text: &str) -> Result<i64> {
+    conn.execute("DELETE FROM ai_requests WHERE at < ?1", [now - AI_REQUESTS_KEPT])?;
+    conn.execute(
+        "INSERT INTO ai_requests (at, kind, subject, host, result, reason, sent_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![now, request.kind, request.subject, request.host, request.result, request.reason, sent_text],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// The latest requests, newest first, without their text.
+pub fn ai_requests(conn: &Connection, limit: u32) -> Result<Vec<AiRequest>> {
+    let mut stmt = conn.prepare("SELECT id, at, kind, subject, host, result, reason FROM ai_requests ORDER BY at DESC, id DESC LIMIT ?1")?;
+    let rows = stmt.query_map([limit], |r| Ok(AiRequest { id: r.get(0)?, at: r.get(1)?, kind: r.get(2)?, subject: r.get(3)?, host: r.get(4)?, result: r.get(5)?, reason: r.get(6)? }))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// How many requests are listed: (sent, held back).
+pub fn ai_request_counts(conn: &Connection) -> Result<(i64, i64)> {
+    Ok(conn.query_row("SELECT coalesce(sum(result = 'sent'), 0), coalesce(sum(result = 'held'), 0) FROM ai_requests", [], |r| Ok((r.get(0)?, r.get(1)?)))?)
+}
+
+/// One request with the exact text that left this computer. None once it is older than 30 days.
+pub fn ai_request_text(conn: &Connection, id: i64) -> Result<Option<(AiRequest, String)>> {
+    Ok(conn
+        .query_row("SELECT id, at, kind, subject, host, result, reason, sent_text FROM ai_requests WHERE id = ?1", [id], |r| {
+            Ok((AiRequest { id: r.get(0)?, at: r.get(1)?, kind: r.get(2)?, subject: r.get(3)?, host: r.get(4)?, result: r.get(5)?, reason: r.get(6)? }, r.get(7)?))
+        })
+        .optional()?)
+}
+
+/// The summary kept for a message: its text and the request that produced it.
+pub fn ai_summary(conn: &Connection, message_id: i64) -> Result<Option<(String, i64)>> {
+    Ok(conn.query_row("SELECT text, request_id FROM ai_summaries WHERE message_id = ?1", [message_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+}
+
+pub fn save_ai_summary(conn: &Connection, message_id: i64, text: &str, request_id: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO ai_summaries (message_id, text, request_id) VALUES (?1, ?2, ?3) ON CONFLICT (message_id) DO UPDATE SET text = excluded.text, request_id = excluded.request_id",
+        params![message_id, text, request_id],
+    )?;
+    Ok(())
+}
+
 /// Every message from the same sender in the same folder as `id` (for Sweep).
 pub fn same_sender_in_folder(conn: &Connection, id: i64) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare(
@@ -1012,6 +1061,31 @@ pub fn set_sender_focus(conn: &Connection, id: i64, focused: bool) -> Result<Str
 mod tests {
     use super::*;
     use crate::model::AccountSettings;
+
+    #[test]
+    fn ai_requests_are_listed_for_thirty_days_and_a_summary_goes_with_its_message() {
+        let conn = crate::store::open_in_memory().unwrap();
+        let day = 86_400;
+        let sent = AiRequest { kind: "summary".into(), subject: "Planning".into(), host: "api.example.com".into(), result: "sent".into(), ..Default::default() };
+        let held = AiRequest { kind: "reply".into(), subject: "Statement".into(), result: "held".into(), reason: "On your never-send list.".into(), ..Default::default() };
+        let first = log_ai_request(&conn, 0, &sent, "the text that left").unwrap();
+        log_ai_request(&conn, 29 * day, &held, "").unwrap();
+        assert_eq!(ai_request_counts(&conn).unwrap(), (1, 1));
+        assert_eq!(ai_requests(&conn, 10).unwrap().iter().map(|r| r.subject.as_str()).collect::<Vec<_>>(), ["Statement", "Planning"]);
+        assert_eq!(ai_request_text(&conn, first).unwrap().unwrap().1, "the text that left");
+        // A later request drops what is older than 30 days.
+        log_ai_request(&conn, 31 * day, &sent, "newer").unwrap();
+        assert!(ai_request_text(&conn, first).unwrap().is_none());
+        assert_eq!(ai_request_counts(&conn).unwrap(), (1, 1));
+
+        conn.execute("INSERT INTO accounts (id, address, kind) VALUES (1, 'a@b.example', 'imap')", []).unwrap();
+        conn.execute("INSERT INTO messages (id, account_id, date) VALUES (7, 1, 0)", []).unwrap();
+        save_ai_summary(&conn, 7, "First.", 1).unwrap();
+        save_ai_summary(&conn, 7, "Second.", 2).unwrap();
+        assert_eq!(ai_summary(&conn, 7).unwrap(), Some(("Second.".to_string(), 2)));
+        conn.execute("DELETE FROM accounts WHERE id = 1", []).unwrap();
+        assert_eq!(ai_summary(&conn, 7).unwrap(), None);
+    }
 
     fn add_mail_checked_by(conn: &Connection, account: i64, server: &str, count: usize) {
         for _ in 0..count {

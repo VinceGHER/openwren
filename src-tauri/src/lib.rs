@@ -1,9 +1,11 @@
 pub mod actions;
+pub mod ai;
 pub mod autostart;
 pub mod blocked;
 pub mod db;
 pub mod drafts;
 pub mod error;
+pub mod guard;
 pub mod imap;
 pub mod model;
 pub mod network;
@@ -2092,7 +2094,15 @@ pub fn run() {
             pick_attachments,
             open_picked_file,
             open_attachment,
-            save_message
+            save_message,
+            ai::ai_status,
+            ai::ai_set_key,
+            ai::ai_test,
+            ai::ai_preview,
+            ai::ai_run,
+            ai::ai_summary,
+            ai::ai_requests,
+            ai::ai_request
         ])
         .build(tauri::generate_context!())
         .expect("error while starting OpenWren")

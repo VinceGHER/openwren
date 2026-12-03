@@ -1,0 +1,41 @@
+import type { NeverSend } from "../types";
+
+/** True when a model server is entered and this feature is not switched off. */
+export function aiOn(settings: Record<string, string>, feature: "summaries" | "write" | "ask"): boolean {
+  return !!settings.ai_server?.trim() && !!settings.ai_model?.trim() && settings[`ai_${feature}`] !== "off";
+}
+
+/** The never-send list as stored in the "ai_never_send" setting. Anything unreadable counts as empty. */
+export function neverSendList(json: string | undefined): NeverSend[] {
+  try {
+    const list: unknown = JSON.parse(json ?? "[]");
+    if (!Array.isArray(list)) return [];
+    return list.filter((n): n is NeverSend => {
+      const text = (n?.kind === "sender" || n?.kind === "domain") && typeof n.value === "string";
+      const id = (n?.kind === "folder" || n?.kind === "account") && typeof n.value === "number";
+      return text || id;
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** What was typed into "never send", as an entry: a full address, or a domain with or without "@". */
+export function neverSendEntry(typed: string): NeverSend | null {
+  const text = typed.trim().toLowerCase();
+  if (!text || /\s/.test(text)) return null;
+  if (text.includes("@") && !text.startsWith("@")) return /^[^@]+@[^@]+\.[^@]+$/.test(text) ? { kind: "sender", value: text } : null;
+  const domain = text.replace(/^@/, "");
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain) ? { kind: "domain", value: domain } : null;
+}
+
+/** A model's plain-text answer as the HTML the editor holds: one paragraph per block, with line breaks kept. */
+export function answerHtml(text: string): string {
+  const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return text
+    .trim()
+    .split(/\n{2,}/)
+    .filter(Boolean)
+    .map((block) => `<p>${escape(block).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+}

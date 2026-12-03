@@ -40,6 +40,8 @@ sha2 = "0.10.9"
 base64 = "0.23.1"
 getrandom = "0.3.4"
 reqwest = { version = "0.13.3", default-features = false, features = ["rustls-no-provider", "form", "json"] }
+# Patterns for the details masked before text goes to a model (guard.rs).
+regex = "1.13.1"
 tauri-plugin-notification = "2.4.0"
 tauri-plugin-single-instance = "2.4.5"
 # Installs signed updates where the system has no package manager for it (AppImage, Windows, macOS).

@@ -3175,6 +3175,7 @@ dependencies = [
  "mail-parser",
  "minisign-verify 0.2.5",
  "rcgen",
+ "regex",
  "reqwest",
  "rusqlite",
  "rustls-pki-types",

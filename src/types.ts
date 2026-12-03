@@ -238,3 +238,61 @@ export interface Flags {
   flagged?: boolean;
   pinned?: boolean;
 }
+
+/** What is asked of a model. The engine builds the text that is sent. */
+export type AiRequestInput =
+  | { kind: "summary"; messageId: number; warned: boolean }
+  | { kind: "reply"; messageId: number; note: string; warned: boolean }
+  | { kind: "draft"; accountId: number; to: string; note: string }
+  | { kind: "rewrite"; text: string; instruction: string };
+
+export interface AiAnswer {
+  text: string;
+  /** The subject of a new mail. */
+  subject: string | null;
+  /** The entry in the list of requests, for "See what was sent". */
+  requestId: number;
+  /** Why nothing was sent: a rule held the message back. */
+  held: string | null;
+}
+
+/** What a request would send, before it is sent. */
+export interface AiPreview {
+  host: string;
+  text: string;
+  held: string | null;
+}
+
+export interface AiStatus {
+  /** True once a server and a model are entered. */
+  configured: boolean;
+  host: string;
+  hasKey: boolean;
+}
+
+/** One request to a model, as listed in Settings. */
+export interface AiRequestRow {
+  id: number;
+  /** Unix seconds. */
+  at: number;
+  kind: "summary" | "reply" | "draft" | "rewrite" | "ask";
+  subject: string;
+  host: string;
+  result: "sent" | "held";
+  reason: string;
+}
+
+export interface AiRequests {
+  sent: number;
+  held: number;
+  list: AiRequestRow[];
+}
+
+/** A past request with the exact text that left this computer. */
+export interface AiSent {
+  request: AiRequestRow;
+  text: string;
+}
+
+/** One entry of the never-send list: mail it covers never goes to a model. */
+export type NeverSend = { kind: "sender" | "domain"; value: string } | { kind: "folder" | "account"; value: number };

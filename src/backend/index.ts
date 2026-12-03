@@ -3,6 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   Account,
   AccountUpdate,
+  AiAnswer,
+  AiPreview,
+  AiRequestInput,
+  AiRequests,
+  AiSent,
+  AiStatus,
   Contact,
   Flags,
   Folder,
@@ -150,6 +156,22 @@ export interface Backend {
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
 
+  /** Whether a model server is entered, and whether its key is saved. */
+  aiStatus(): Promise<AiStatus>;
+  /** Keeps the model server's key in the system keyring; an empty key removes it. */
+  aiSetKey(key: string): Promise<void>;
+  /** Sends one short question that holds no mail, to check the server, the key and the model. */
+  aiTest(): Promise<string>;
+  /** What a request would send. Sends nothing. */
+  aiPreview(request: AiRequestInput): Promise<AiPreview>;
+  /** Sends a request to the model and lists it. */
+  aiRun(request: AiRequestInput): Promise<AiAnswer>;
+  /** The summary already made for a message, if any. */
+  aiSummary(messageId: number): Promise<AiAnswer | null>;
+  aiRequests(limit: number): Promise<AiRequests>;
+  /** One request with the text that was sent; null once it is older than 30 days. */
+  aiRequest(id: number): Promise<AiSent | null>;
+
   openLink(url: string): Promise<void>;
   /** Folders or messages of an account changed. */
   onChanged(listener: (accountId: number) => void): Unsubscribe;
@@ -232,6 +254,15 @@ const tauriBackend: Backend = {
   markReady: () => invoke("mark_ready"),
   getSetting: (key) => invoke("get_setting", { key }),
   setSetting: (key, value) => invoke("set_setting", { key, value }),
+
+  aiStatus: () => invoke("ai_status"),
+  aiSetKey: (key) => invoke("ai_set_key", { key }),
+  aiTest: () => invoke("ai_test"),
+  aiPreview: (request) => invoke("ai_preview", { request }),
+  aiRun: (request) => invoke("ai_run", { request }),
+  aiSummary: (messageId) => invoke("ai_summary", { messageId }),
+  aiRequests: (limit) => invoke("ai_requests", { limit }),
+  aiRequest: (id) => invoke("ai_request", { id }),
 
   openLink: (url) => invoke("open_link", { url }),
   onChanged: (listener) => subscribe("mail-changed", listener),

@@ -15,6 +15,7 @@ OpenWren keeps your mail on your computer. There is no OpenWren account and no O
 | Anonymous usage count | Once a day, only if you chose "Count this copy" | `stats.openwren.app` |
 | Looking for a new version | A few times a day, unless switched off | `packages.openwren.app` |
 | Installing an update | Only when you click "Install and restart" (AppImage, Windows, macOS) | `packages.openwren.app` |
+| A summary from a model | Only if you entered a model server in **Settings → AI**, and only when you click "Summarise" | The model server you entered |
 
 Nothing else. No analytics library, no crash reporter.
 

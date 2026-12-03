@@ -1,0 +1,316 @@
+import { IconCheck, IconPlus, IconX } from "@tabler/icons-react";
+import { useEffect, useState } from "react";
+import { backend, errorText } from "../../backend";
+import { Button, Chip, IconButton, fieldBox, fieldCaption } from "../../components/ui";
+import { neverSendEntry, neverSendList } from "../../lib/ai";
+import { shortTime } from "../../lib/dates";
+import { useStore } from "../../store";
+import type { AiRequests, AiStatus, NeverSend } from "../../types";
+
+const note = "mb-4 -mt-2 text-[13px] text-ink2";
+const heading = "mb-1 font-semibold";
+const KINDS: Record<string, string> = { summary: "Summary", reply: "Reply draft", draft: "New mail", rewrite: "Rewrite", ask: "Answer" };
+
+function OnOff({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="mb-4">
+      <div className={fieldCaption}>{label}</div>
+      <div className="flex gap-2" role="radiogroup" aria-label={label}>
+        <Chip on={on} onClick={() => onChange(true)}>
+          On
+        </Chip>
+        <Chip on={!on} onClick={() => onChange(false)}>
+          Off
+        </Chip>
+      </div>
+    </div>
+  );
+}
+
+/** The server, its key and the model, and which features may use them. */
+function Model() {
+  const settings = useStore((s) => s.settings);
+  const setSetting = useStore((s) => s.setSetting);
+  const [status, setStatus] = useState<AiStatus | null>(null);
+  const [key, setKey] = useState("");
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = () => void backend.aiStatus().then(setStatus).catch(() => {});
+  useEffect(refresh, []);
+
+  /** Saves a key that was typed, then asks the server one short question that holds no mail. */
+  async function test() {
+    setBusy(true);
+    setResult(null);
+    try {
+      if (key.trim()) {
+        await backend.aiSetKey(key);
+        setKey("");
+      }
+      setResult({ ok: true, text: await backend.aiTest() });
+    } catch (e) {
+      setResult({ ok: false, text: errorText(e) });
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  return (
+    <>
+      <p className="mb-4 text-[13px] text-ink2">Off until you enter a server. OpenWren never sends mail to a model unless you ask for a summary, a draft or an answer.</p>
+      <div className={heading}>Model</div>
+      <div className="mb-2 rounded-[10px] border border-line bg-sel px-3.5 py-3">
+        <div>Your own key</div>
+        <p className="mb-3 text-[13px] text-ink2">Any server that speaks the OpenAI API, including one you run yourself. The key is kept in the system keyring.</p>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="col-span-2">
+            <span className={fieldCaption}>Server</span>
+            <input className={fieldBox} value={settings.ai_server ?? ""} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} onChange={(e) => void setSetting("ai_server", e.target.value)} />
+          </label>
+          <label>
+            <span className={fieldCaption}>Model</span>
+            <input className={fieldBox} value={settings.ai_model ?? ""} placeholder="The model's name at that server" autoComplete="off" spellCheck={false} onChange={(e) => void setSetting("ai_model", e.target.value)} />
+          </label>
+          <label>
+            <span className={fieldCaption}>Key</span>
+            <input className={fieldBox} type="password" value={key} placeholder={status?.hasKey ? "Leave empty to keep it" : "Not needed by every server"} autoComplete="off" onChange={(e) => setKey(e.target.value)} />
+          </label>
+        </div>
+        <div className="mt-3 flex items-center gap-3">
+          <Button disabled={busy || !settings.ai_server?.trim() || !settings.ai_model?.trim()} onClick={() => void test()}>
+            {busy ? "Asking…" : key.trim() ? "Save key and test" : "Test"}
+          </Button>
+          {status?.hasKey && (
+            <button
+              type="button"
+              className="text-[13px] text-ink2 hover:text-ink hover:underline"
+              onClick={() =>
+                void backend
+                  .aiSetKey("")
+                  .then(refresh)
+                  .catch((e) => setResult({ ok: false, text: errorText(e) }))
+              }
+            >
+              Remove the saved key
+            </button>
+          )}
+          {result && (
+            <span className={`selectable flex min-w-0 flex-1 items-center gap-1.5 text-[13px] ${result.ok ? "text-ink2" : "text-danger"}`} role="status">
+              {result.ok && <IconCheck size={15} className="flex-none text-brand" />}
+              {result.text}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="mb-5 rounded-[10px] border border-edge px-3.5 py-3 text-ink3" aria-disabled="true">
+        <div className="flex items-center gap-2">
+          OpenWren AI
+          <span className="rounded-full bg-chip px-2 py-px text-xs text-ink2">Coming later</span>
+        </div>
+        <p className="text-[13px]">A subscription with nothing to set up, which pays for OpenWren.</p>
+      </div>
+
+      <div className={heading}>What it may do</div>
+      <OnOff label="Summaries" on={settings.ai_summaries !== "off"} onChange={(on) => void setSetting("ai_summaries", on ? "on" : "off")} />
+      <p className={note}>One or two sentences above a conversation, when you click "Summarise".</p>
+    </>
+  );
+}
+
+/** The rules for what leaves this computer, and the list of what did. */
+function Rules() {
+  const settings = useStore((s) => s.settings);
+  const setSetting = useStore((s) => s.setSetting);
+  const showSent = useStore((s) => s.showSent);
+  const accounts = useStore((s) => s.accounts);
+  const folders = useStore((s) => s.folders);
+  const never = neverSendList(settings.ai_never_send);
+  const [typed, setTyped] = useState("");
+  const [problem, setProblem] = useState("");
+  const [requests, setRequests] = useState<AiRequests | null>(null);
+  useEffect(() => {
+    void backend
+      .aiRequests(50)
+      .then(setRequests)
+      .catch(() => {});
+  }, []);
+
+  const save = (list: NeverSend[]) => void setSetting("ai_never_send", JSON.stringify(list));
+  const add = (entry: NeverSend) => {
+    if (!never.some((n) => n.kind === entry.kind && n.value === entry.value)) save([...never, entry]);
+  };
+  function addTyped() {
+    const entry = neverSendEntry(typed);
+    if (!entry) return setProblem("Enter an address such as ann@shop.example, or a domain such as shop.example.");
+    add(entry);
+    setTyped("");
+    setProblem("");
+  }
+  const accountOf = (id: number) => accounts.find((a) => a.id === id)?.address ?? "an account that was removed";
+  const shown = (n: NeverSend): [string, string] => {
+    if (n.kind === "sender") return [n.value, "Sender"];
+    if (n.kind === "domain") return [`Everyone at ${n.value}`, "Domain"];
+    if (n.kind === "account") return [accountOf(n.value), "Whole account"];
+    const folder = folders.find((f) => f.id === n.value);
+    return [folder ? `${folder.name} · ${accountOf(folder.accountId)}` : "A folder that was removed", "Folder"];
+  };
+  const now = new Date();
+
+  return (
+    <>
+      <p className="mb-4 text-[13px] text-ink2">These rules always apply, to every model.</p>
+      <OnOff label="Show me the text before it is sent" on={settings.ai_preview !== "off"} onChange={(on) => void setSetting("ai_preview", on ? "on" : "off")} />
+      <p className={note}>You see exactly what goes out and can cancel.</p>
+
+      <div className={heading}>Never send</div>
+      <p className="mb-2 text-[13px] text-ink2">Mail from these senders, in these folders or of these accounts never goes to a model.</p>
+      {never.length > 0 && (
+        <div className="mb-2 rounded-[10px] border border-edge">
+          {never.map((n) => {
+            const [what, kind] = shown(n);
+            return (
+              <div key={`${n.kind}-${n.value}`} className="flex items-center gap-2 border-b border-edge py-1 pr-1.5 pl-3 last:border-b-0">
+                <span className="selectable min-w-0 flex-1 truncate">{what}</span>
+                <span className="flex-none rounded-full bg-chip px-2 py-px text-xs text-ink2">{kind}</span>
+                <IconButton label={`Remove ${what}`} className="size-7" onClick={() => save(never.filter((other) => other !== n))}>
+                  <IconX size={15} />
+                </IconButton>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="mb-1 flex items-center gap-2">
+        <input
+          className={`${fieldBox} min-w-0 flex-1`}
+          value={typed}
+          placeholder="An address or a domain"
+          aria-label="An address or a domain never to send"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && addTyped()}
+        />
+        <Button className="flex-none" onClick={addTyped}>
+          <IconPlus size={16} /> Add
+        </Button>
+        <select
+          className={`${fieldBox.replace("w-full", "w-44")} flex-none`}
+          aria-label="A folder or an account never to send"
+          value=""
+          onChange={(e) => {
+            const [kind, id] = e.target.value.split(":");
+            if (kind === "folder" || kind === "account") add({ kind, value: Number(id) });
+          }}
+        >
+          <option value="">Folder or account…</option>
+          {accounts.map((a) => (
+            <optgroup key={a.id} label={a.address}>
+              <option value={`account:${a.id}`}>The whole account</option>
+              {folders
+                .filter((f) => f.accountId === a.id)
+                .map((f) => (
+                  <option key={f.id} value={`folder:${f.id}`}>
+                    {f.name}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+      {problem && (
+        <p className="mb-1 text-[13px] text-danger" role="alert">
+          {problem}
+        </p>
+      )}
+
+      <div className={`${heading} mt-5`}>Always left out or masked</div>
+      <ul className="mb-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px] text-ink2">
+        {["Sign-in codes and password resets", "Mail that carries a warning", "Encrypted mail", "Attached files", "Quoted earlier messages and signatures", "Headers other than sender, date and subject"].map((item) => (
+          <li key={item} className="flex gap-1.5">
+            <IconCheck size={15} className="mt-0.5 flex-none text-brand" />
+            {item}
+          </li>
+        ))}
+        <li className="col-span-2 flex gap-1.5">
+          <IconCheck size={15} className="mt-0.5 flex-none text-brand" />
+          Email addresses, phone numbers, bank and card numbers: masked as placeholders such as [EMAIL_1]
+        </li>
+      </ul>
+      <p className="mb-5 text-[13px] text-ink2">Masking uses OpenWren's own patterns, written as regular expressions, on this computer. The real values are put back into the answer here. Patterns catch fixed shapes; they do not catch names, or what a message is about.</p>
+
+      <div className="mb-1 flex items-baseline gap-2">
+        <span className="font-semibold">Requests</span>
+        <span className="text-[13px] text-ink2">{requests ? `Last 30 days: ${requests.sent} sent, ${requests.held} held back. This list stays on this computer.` : ""}</span>
+      </div>
+      {!requests || requests.list.length === 0 ? (
+        <p className="text-[13px] text-ink3">Nothing has been sent to a model yet.</p>
+      ) : (
+        <table className="w-full table-fixed border-collapse text-[13px]">
+          <thead>
+            <tr className="text-left text-ink2">
+              <th className="w-[92px] border-b border-edge py-1.5 pr-2 font-normal">When</th>
+              <th className="w-[84px] border-b border-edge py-1.5 pr-2 font-normal">For</th>
+              <th className="border-b border-edge py-1.5 pr-2 font-normal">About</th>
+              <th className="w-[120px] border-b border-edge py-1.5 pr-2 font-normal">Sent to</th>
+              <th className="w-[40px] border-b border-edge py-1.5 font-normal">
+                <span className="sr-only">Open</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {requests.list.map((r) => (
+              <tr key={r.id} className="align-top">
+                <td className="border-b border-edge py-1.5 pr-2 whitespace-nowrap text-ink2">{shortTime(new Date(r.at * 1000), now)}</td>
+                <td className="border-b border-edge py-1.5 pr-2">{KINDS[r.kind] ?? r.kind}</td>
+                <td className="selectable border-b border-edge py-1.5 pr-2">
+                  <div className="truncate">{r.subject || "(no subject)"}</div>
+                  {r.result === "held" && <div className="text-ink2">Held back. {r.reason}</div>}
+                </td>
+                <td className="truncate border-b border-edge py-1.5 pr-2 text-ink2">{r.result === "held" ? "Nowhere" : r.host}</td>
+                <td className="border-b border-edge py-1.5 text-right">
+                  {r.result === "sent" && (
+                    <button type="button" className="text-brand hover:underline" aria-label={`See what was sent for ${r.subject}`} onClick={() => void showSent(r.id)}>
+                      See
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
+const TABS: [string, () => React.ReactNode][] = [
+  ["Model and features", Model],
+  ["What may be sent", Rules],
+];
+
+/** Settings, AI: the model server, what it may be used for, and what may be sent to it. */
+export function AiSettings() {
+  const [tab, setTab] = useState(0);
+  const Tab = TABS[tab][1];
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="AI settings">
+        {TABS.map(([name], i) => (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            aria-selected={tab === i}
+            onClick={() => setTab(i)}
+            className={`h-7 rounded-full px-3 text-[13px] ${tab === i ? "bg-soft text-brand" : "border border-edge text-ink2 hover:bg-hover"}`}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <Tab />
+    </>
+  );
+}

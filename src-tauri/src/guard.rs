@@ -1,0 +1,250 @@
+//! What may leave this computer for a model, decided here and nowhere else.
+//!
+//! Three steps, all on this computer and all without a model: a message may be held
+//! back whole (`held_back`), its text is cut down to what its sender wrote (`trim`),
+//! and personal details in it are replaced by placeholders (`Mask`). The rules always
+//! apply; there is no setting that switches them off.
+
+use std::sync::OnceLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+/// A pattern compiled the first time it is needed.
+macro_rules! pattern {
+    ($name:ident, $text:expr) => {
+        fn $name() -> &'static Regex {
+            static CELL: OnceLock<Regex> = OnceLock::new();
+            CELL.get_or_init(|| Regex::new($text).unwrap())
+        }
+    };
+}
+
+/// One entry of the user's never-send list (the "ai_never_send" setting).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum Never {
+    /// A full address, lowercased.
+    Sender(String),
+    /// A domain without the "@"; its subdomains are covered too.
+    Domain(String),
+    /// A folder, by id.
+    Folder(i64),
+    /// Every message of an account, by id.
+    Account(i64),
+}
+
+/// What the rules need to know about one message.
+pub struct Mail<'a> {
+    pub from_address: &'a str,
+    pub account_id: i64,
+    pub folder_id: i64,
+    pub subject: &'a str,
+    pub plain: &'a str,
+    /// MIME types of its attached files.
+    pub attachment_types: &'a [String],
+    /// True when the receiving server's sender checks failed, or the interface shows a warning on it.
+    pub warned: bool,
+}
+
+pattern!(
+    codes,
+    r"(?i)\b((verification|security|login|log-in|sign-in|sign in|one-time|one time|confirmation|authentication|access) code|one[- ]time pass(word|code)|otp|2fa|two[- ]factor|(reset|change) (your |my )?password|password reset|best[äa]tigungscode|sicherheitscode|passwort zur[üu]cksetzen|code de (v[ée]rification|s[ée]curit[ée]|confirmation)|r[ée]initialis\w+ (de )?(votre |le )?mot de passe)\b"
+);
+
+/// Why this message must not be sent to a model, as a sentence for the user. None when it may be.
+pub fn held_back(mail: &Mail, never: &[Never]) -> Option<String> {
+    let address = mail.from_address.trim().to_lowercase();
+    let domain = address.split_once('@').map(|(_, d)| d).unwrap_or_default();
+    for entry in never {
+        let listed = match entry {
+            Never::Sender(sender) => (*sender == address).then(|| address.clone()),
+            Never::Domain(blocked) => (!domain.is_empty() && (domain == blocked || domain.ends_with(&format!(".{blocked}")))).then(|| blocked.clone()),
+            Never::Folder(id) => (*id == mail.folder_id).then(|| "This folder".to_string()),
+            Never::Account(id) => (*id == mail.account_id).then(|| "This account".to_string()),
+        };
+        if let Some(what) = listed {
+            return Some(format!("{what} is on your never-send list, so nothing from this message goes to a model."));
+        }
+    }
+    if mail.plain.contains("-----BEGIN PGP MESSAGE-----") || mail.attachment_types.iter().any(|t| matches!(t.to_lowercase().as_str(), "application/pkcs7-mime" | "application/x-pkcs7-mime" | "application/pgp-encrypted")) {
+        return Some("This message is encrypted, so it is not sent to a model.".into());
+    }
+    // A code is only worth something for a few minutes, but the mail that carries it should not travel at all.
+    let start: String = mail.plain.chars().take(2000).collect();
+    if codes().is_match(mail.subject) || codes().is_match(&start) {
+        return Some("This message holds a sign-in code or a password reset, so it is not sent to a model.".into());
+    }
+    if mail.warned {
+        return Some("This message carries a warning, so it is not sent to a model.".into());
+    }
+    None
+}
+
+/// True when the account's own mail server (`server`) checked the sender and a check failed.
+/// Results written by another server count for nothing, as in `parse::sender_confirmed`.
+pub fn sender_check_failed(auth: &str, server: Option<&str>) -> bool {
+    let result = |key: &str| auth.split(';').find_map(|part| part.strip_prefix(key)?.strip_prefix('='));
+    match (server, result("id")) {
+        (Some(server), Some(id)) if id == server => {}
+        _ => return false,
+    }
+    ["dmarc", "dkim", "spf"].iter().any(|check| result(check) == Some("fail"))
+}
+
+pattern!(quote_start, r"(?i)^(on .{5,200} wrote:|am .{5,200} schrieb.{0,80}:|le .{5,200} a [ée]crit ?:|-{2,} ?(original message|urspr[üu]ngliche nachricht|message d'origine) ?-{2,}|_{10,})$");
+
+/// The text its sender wrote: without the quoted earlier messages and without the signature.
+pub fn trim(plain: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for line in plain.lines() {
+        let text = line.trim_end();
+        // "-- " alone on a line starts a signature; everything after a quote header is history.
+        if text == "--" || line == "-- " || quote_start().is_match(text.trim_start()) {
+            break;
+        }
+        if text.trim_start().starts_with('>') {
+            continue;
+        }
+        // Keep at most one empty line in a row.
+        if text.is_empty() && kept.last().map_or(true, |last| last.is_empty()) {
+            continue;
+        }
+        kept.push(text);
+    }
+    while kept.last().is_some_and(|last| last.is_empty()) {
+        kept.pop();
+    }
+    kept.join("\n")
+}
+
+pattern!(email, r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+");
+pattern!(iban, r"\b[A-Z]{2}\d{2}( ?[A-Z0-9]{4}){2,7}( ?[A-Z0-9]{1,3})?\b");
+pattern!(card, r"\b\d([ -]?\d){12,18}\b");
+// A national number is written with spaces, slashes or dashes. Dots are left out, so a date such as 02.11.2026 is not taken for one.
+pattern!(phone, r"(\+|\b00)\d[\d ()./-]{6,18}\d\b|\(?\b0\d{1,4}\)?[ /-]\d{2,4}([ /-]\d{2,4}){1,3}\b");
+
+/// True for a number that passes the check every payment card number passes.
+fn luhn(number: &str) -> bool {
+    let digits: Vec<u32> = number.chars().filter_map(|c| c.to_digit(10)).collect();
+    let sum: u32 = digits.iter().rev().enumerate().map(|(i, &d)| if i % 2 == 1 { if d * 2 > 9 { d * 2 - 9 } else { d * 2 } } else { d }).sum();
+    digits.len() >= 13 && sum % 10 == 0
+}
+
+/// Replaces personal details by placeholders such as "[EMAIL_1]", and puts them back.
+/// One mask serves a whole request, so the same address gets the same placeholder in
+/// every message. The patterns catch fixed shapes; they do not catch names.
+#[derive(Debug, Default)]
+pub struct Mask {
+    /// (placeholder, the text it stands for), in the order found.
+    hidden: Vec<(String, String)>,
+}
+
+impl Mask {
+    fn placeholder(&mut self, label: &str, value: &str) -> String {
+        if let Some((placeholder, _)) = self.hidden.iter().find(|(p, v)| v == value && p.starts_with(&format!("[{label}_"))) {
+            return placeholder.clone();
+        }
+        let number = self.hidden.iter().filter(|(p, _)| p.starts_with(&format!("[{label}_"))).count() + 1;
+        let placeholder = format!("[{label}_{number}]");
+        self.hidden.push((placeholder.clone(), value.to_string()));
+        placeholder
+    }
+
+    /// `text` with email addresses, bank accounts, card numbers and phone numbers hidden.
+    pub fn hide(&mut self, text: &str) -> String {
+        // Addresses first: the digits in them must not be taken for a phone number.
+        let text = email().replace_all(text, |found: &regex::Captures| self.placeholder("EMAIL", &found[0])).into_owned();
+        let text = iban().replace_all(&text, |found: &regex::Captures| self.placeholder("IBAN", &found[0])).into_owned();
+        let text = card().replace_all(&text, |found: &regex::Captures| if luhn(&found[0]) { self.placeholder("CARD", &found[0]) } else { found[0].to_string() }).into_owned();
+        phone()
+            .replace_all(&text, |found: &regex::Captures| {
+                let digits = found[0].chars().filter(char::is_ascii_digit).count();
+                if (9..=15).contains(&digits) { self.placeholder("PHONE", &found[0]) } else { found[0].to_string() }
+            })
+            .into_owned()
+    }
+
+    /// A model's answer with the real details back in place of their placeholders.
+    pub fn show(&self, text: &str) -> String {
+        self.hidden.iter().fold(text.to_string(), |text, (placeholder, value)| text.replace(placeholder, value))
+    }
+
+    /// How many details were hidden.
+    pub fn count(&self) -> usize {
+        self.hidden.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mail<'a>(from: &'a str, subject: &'a str, plain: &'a str) -> Mail<'a> {
+        Mail { from_address: from, account_id: 1, folder_id: 10, subject, plain, attachment_types: &[], warned: false }
+    }
+
+    #[test]
+    fn the_never_send_list_covers_senders_domains_folders_and_accounts() {
+        let m = mail("Statements@Mail.MyBank.example", "Your statement", "Dear customer");
+        assert!(held_back(&m, &[]).is_none());
+        assert!(held_back(&m, &[Never::Sender("statements@mail.mybank.example".into())]).is_some());
+        assert!(held_back(&m, &[Never::Domain("mybank.example".into())]).unwrap().starts_with("mybank.example is on your never-send list"));
+        assert!(held_back(&m, &[Never::Domain("bank.example".into())]).is_none(), "another domain that only ends the same way");
+        assert!(held_back(&m, &[Never::Folder(10)]).is_some());
+        assert!(held_back(&m, &[Never::Folder(11), Never::Account(2)]).is_none());
+        assert!(held_back(&m, &[Never::Account(1)]).is_some());
+    }
+
+    #[test]
+    fn sign_in_codes_and_password_resets_are_held_back() {
+        assert!(held_back(&mail("a@b.example", "Your verification code", ""), &[]).is_some());
+        assert!(held_back(&mail("a@b.example", "Hello", "Use 482913 as your one-time password."), &[]).is_some());
+        assert!(held_back(&mail("a@b.example", "Reset your password", ""), &[]).is_some());
+        assert!(held_back(&mail("a@b.example", "Ihr Bestätigungscode", ""), &[]).is_some());
+        assert!(held_back(&mail("a@b.example", "Code de vérification", ""), &[]).is_some());
+        assert!(held_back(&mail("a@b.example", "The dress code for Friday", "Come as you are."), &[]).is_none());
+    }
+
+    #[test]
+    fn encrypted_and_warned_mail_is_held_back() {
+        assert!(held_back(&mail("a@b.example", "Hi", "-----BEGIN PGP MESSAGE-----\nabc"), &[]).is_some());
+        let types = ["application/pkcs7-mime".to_string()];
+        assert!(held_back(&Mail { attachment_types: &types, ..mail("a@b.example", "Hi", "") }, &[]).is_some());
+        assert!(held_back(&Mail { warned: true, ..mail("a@b.example", "Hi", "") }, &[]).is_some());
+    }
+
+    #[test]
+    fn a_failed_check_counts_only_from_the_accounts_own_server() {
+        assert!(sender_check_failed("id=mx.example.com;spf=pass;dkim=pass;dmarc=fail", Some("mx.example.com")));
+        assert!(!sender_check_failed("id=mx.example.com;spf=pass;dkim=pass;dmarc=pass", Some("mx.example.com")));
+        assert!(!sender_check_failed("id=evil.example;dmarc=fail", Some("mx.example.com")));
+        assert!(!sender_check_failed("id=mx.example.com;dmarc=fail", None));
+    }
+
+    #[test]
+    fn trim_keeps_what_the_sender_wrote() {
+        let plain = "Hi Katy,\n\n\n\nSounds good.\n> an old line\n\nOn Mon, 2 Nov 2026 at 08:02, Katy <katy@example.com> wrote:\n> Shall we meet?\n";
+        assert_eq!(trim(plain), "Hi Katy,\n\nSounds good.");
+        assert_eq!(trim("Thanks.\n-- \nLaurence\nHead of Finance"), "Thanks.");
+        assert_eq!(trim("Danke.\n\nAm 02.11.2026 um 08:02 schrieb Katy:\n> Hallo"), "Danke.");
+        assert_eq!(trim("Merci.\n-----Original Message-----\nFrom: x"), "Merci.");
+    }
+
+    #[test]
+    fn masking_hides_details_and_puts_them_back() {
+        let mut mask = Mask::default();
+        let hidden = mask.hide("Send it to laurence@contoso.example or call +41 44 123 45 67. Refunds go to CH93 0076 2011 6238 5295 7, card 4111 1111 1111 1111. Copy laurence@contoso.example.");
+        assert_eq!(hidden, "Send it to [EMAIL_1] or call [PHONE_1]. Refunds go to [IBAN_1], card [CARD_1]. Copy [EMAIL_1].");
+        assert_eq!(mask.count(), 4);
+        assert_eq!(mask.show("Write to [EMAIL_1], not to [EMAIL_2]."), "Write to laurence@contoso.example, not to [EMAIL_2].");
+    }
+
+    #[test]
+    fn masking_leaves_ordinary_numbers_alone() {
+        let mut mask = Mask::default();
+        let text = "Invoice 2026-11-24, due 02.12.2026, for 1,240.00 euros, order 1234567890123456, room 12.";
+        assert_eq!(mask.hide(text), text);
+        assert_eq!(mask.hide("Ring 044 123 45 67 tomorrow."), "Ring [PHONE_1] tomorrow.");
+    }
+}

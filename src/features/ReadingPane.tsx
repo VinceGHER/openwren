@@ -27,6 +27,8 @@ import { Avatar, Button, CategoryDot, IconButton, Marked, Menu, categories } fro
 import type { MenuItem } from "../components/ui";
 import { longTime, shortTime } from "../lib/dates";
 import { InlineReply } from "./InlineReply";
+import { SummaryBar } from "./ai/SummaryBar";
+import { aiOn } from "../lib/ai";
 import { authProblem, cleanMail, nameProblem, senderConfirmed } from "../lib/privacy";
 import { fileSize } from "../lib/search";
 import { useStore } from "../store";
@@ -203,6 +205,7 @@ export function ReadingPane() {
   const query = useStore((s) => s.query.trim());
   const blockTrackers = useStore((s) => s.settings.block_trackers !== "off");
   const warn = useStore((s) => s.settings.phishing_warnings !== "off");
+  const summaries = useStore((s) => aiOn(s.settings, "summaries"));
   const authServer = useStore((s) => s.accounts.find((a) => a.id === s.detail?.accountId)?.authServer);
   const isDraft = useStore((s) => s.folders.find((f) => f.id === s.detail?.folderId)?.role === "drafts");
   const editDraft = useStore((s) => s.editDraft);
@@ -347,6 +350,8 @@ export function ReadingPane() {
           <CategoryDot key={c} name={c} />
         ))}
       </h1>
+
+      {summaries && !isDraft && <SummaryBar key={`summary-${m.id}`} messageId={m.id} warned={warnings.length > 0} />}
 
       {/* The whole conversation, oldest first. The list stays put while you move through it. */}
       {thread.length > 1 && (

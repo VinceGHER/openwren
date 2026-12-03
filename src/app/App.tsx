@@ -9,6 +9,7 @@ import { Onboarding } from "../features/Onboarding";
 import { ReadingPane } from "../features/ReadingPane";
 import { messageInFocus, messageKey } from "../features/HtmlBody";
 import { SourceView } from "../features/SourceView";
+import { SendPreview } from "../features/ai/SendPreview";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Button } from "../components/ui";
 import { fontChoice, fontStack } from "../lib/font";
@@ -79,7 +80,7 @@ function typing(target: EventTarget | null): boolean {
 /** Keyboard shortcuts, following Outlook's (PLAN.md 6.4). */
 function onShortcut(e: KeyboardEvent) {
   const s = useStore.getState();
-  if (s.dialog || s.welcome || s.whatsNew) return;
+  if (s.dialog || s.welcome || s.whatsNew || s.sendPreview || s.sentShown) return;
   const key = e.key.toLowerCase();
   if (mod(e) && key === "n") return e.preventDefault(), s.compose();
   // F9 as in Outlook, F5 as in most other apps. Neither types anything, so they also work while writing.
@@ -292,6 +293,7 @@ export function App() {
       {dialog === "settings" && <Settings />}
       {editingAccount && <EditAccount account={editingAccount} />}
       {sourceOf !== null && <SourceView key={sourceOf} id={sourceOf} />}
+      <SendPreview />
       <ToastBar />
     </div>
   );

@@ -8,6 +8,10 @@ import { SIGNATURE_CID, hasPicture, signatureHtml } from "./lib/signature";
 import { whatsNew } from "./lib/whatsNew";
 import type { WhatsNew } from "./lib/whatsNew";
 import type {
+  AiAnswer,
+  AiPreview,
+  AiRequestInput,
+  AiSent,
   Account,
   Draft,
   Flags,
@@ -25,7 +29,7 @@ import type {
 export type Tab = "focused" | "other";
 /** Narrows a folder's list to unread or flagged mail. */
 export type Only = "all" | "unread" | "flagged" | "other";
-export type SettingsPage = "accounts" | "signatures" | "mail" | "sync" | "appearance" | "privacy" | "rules" | "notifications" | "startup" | "about" | "sponsor";
+export type SettingsPage = "accounts" | "signatures" | "mail" | "sync" | "appearance" | "privacy" | "ai" | "rules" | "notifications" | "startup" | "about" | "sponsor";
 
 export interface Toast {
   id: number;
@@ -101,6 +105,10 @@ interface State {
   update: UpdateAvailable | null;
   /** What changed, shown once after OpenWren was updated, until it is closed. */
   whatsNew: WhatsNew | null;
+  /** The text about to go to a model, shown until the user sends it or cancels. */
+  sendPreview: (AiPreview & { answer: (send: boolean) => void }) | null;
+  /** A past request with the text that was sent, while it is being read. */
+  sentShown: AiSent | null;
   /** User preferences, as stored (all strings). */
   settings: Record<string, string>;
 
@@ -170,6 +178,11 @@ interface State {
   showToast: (text: string, action?: Toast["action"], sendsAt?: number) => void;
   dismissToast: () => void;
   dismissWhatsNew: () => void;
+  /** Asks a model, after showing the text when that is switched on. Null when the user cancelled. */
+  runAi: (request: AiRequestInput) => Promise<AiAnswer | null>;
+  /** Opens the text of a past request. */
+  showSent: (requestId: number) => Promise<void>;
+  closeSent: () => void;
 }
 
 export const noFilters: SearchFilters = { accountId: null, hasAttachment: false, date: "any", after: null, before: null };
@@ -391,6 +404,8 @@ export const useStore = create<State>((set, get) => {
     systemFont: { family: "", light: false },
     update: null,
     whatsNew: null,
+    sendPreview: null,
+    sentShown: null,
 
     init: async () => {
       if (started) return; // React's strict mode runs effects twice in development
@@ -443,7 +458,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     loadPreferences: async () => {
-      const keys = ["theme", "density", "body_days", "notifications", "undo_seconds", "google_client_id", "google_client_secret", "microsoft_client_id", "block_trackers", "phishing_warnings", "brand_logos", "close_to_tray", "start_at_login", "focused_inbox", "image_senders", "blocked_senders", "font", "text_size", "time_format", "onboarded", "usage_stats", "update_check", "thread_collapsed", "seen_version"];
+      const keys = ["theme", "density", "body_days", "notifications", "undo_seconds", "google_client_id", "google_client_secret", "microsoft_client_id", "block_trackers", "phishing_warnings", "brand_logos", "close_to_tray", "start_at_login", "focused_inbox", "image_senders", "blocked_senders", "font", "text_size", "time_format", "onboarded", "usage_stats", "update_check", "thread_collapsed", "seen_version", "ai_server", "ai_model", "ai_summaries", "ai_write", "ai_ask", "ai_preview", "ai_never_send"];
       const [signatures, signatureDefaults, values] = await Promise.all([
         backend.listSignatures(),
         backend.signatureDefaults(),
@@ -824,6 +839,31 @@ export const useStore = create<State>((set, get) => {
       clearTimeout(toastTimer);
       set({ toast: null });
     },
+
+    runAi: async (request) => {
+      if (get().settings.ai_preview !== "off") {
+        const preview = await backend.aiPreview(request);
+        // A held-back request has nothing to show; the engine lists it and says why.
+        if (!preview.held) {
+          const send = await new Promise<boolean>((answer) => set({ sendPreview: { ...preview, answer } }));
+          set({ sendPreview: null });
+          if (!send) return null;
+        }
+      }
+      return backend.aiRun(request);
+    },
+
+    showSent: async (requestId) => {
+      try {
+        const sent = await backend.aiRequest(requestId);
+        if (sent) set({ sentShown: sent });
+        else get().showToast("That request is older than 30 days, so its text is no longer kept.");
+      } catch (e) {
+        get().showToast(errorText(e));
+      }
+    },
+
+    closeSent: () => set({ sentShown: null }),
 
     dismissWhatsNew: () => {
       const news = get().whatsNew;

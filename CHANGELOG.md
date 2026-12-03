@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A conversation can be summarised by a model of your choice. It is off until you enter a server that speaks the OpenAI API, with your own key, in Settings, AI; the key is kept in the system keyring. Nothing is sent until you click "Summarise" above a message, and you are shown the exact text first.
+- What may go to a model is limited on this computer, always: senders, domains, folders and accounts on your never-send list, mail with sign-in codes or password resets, encrypted mail and mail that carries a warning are held back; quoted history and signatures are cut; email addresses, phone numbers, bank and card numbers are replaced by placeholders such as [EMAIL_1] and put back into the answer here. Settings, AI lists every request of the last 30 days with the text that was sent.
 - Typing in the search box is smoother on a large mailbox: the search runs when you pause for a quarter of a second or press Enter, and a single letter no longer starts a search.
 - An account can be changed in Settings, Accounts: the pencil beside it opens a form with its name, password, ports and outgoing server, and its mail, folders and place in the list stay. The address and the incoming server are the mailbox itself, so another one is still added as a new account; a Google or Microsoft account changes only its name.
 - An account that cannot sync now waits longer after each failure: 30 seconds, 2 minutes, 10 minutes, then an hour between attempts. "Check now" in Settings, "Try again" in the sync status and "Sync now" retry at once; saving a draft does not restart a failing account.
