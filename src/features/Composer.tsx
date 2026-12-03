@@ -1,5 +1,5 @@
-import { IconClock, IconPaperclip, IconSend, IconSignature, IconTrash, IconX } from "@tabler/icons-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { IconClock, IconPaperclip, IconSend, IconTrash, IconX } from "@tabler/icons-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { backend, errorText } from "../backend";
 import { RichText } from "../components/RichText";
 import { Button, IconButton, Menu } from "../components/ui";
@@ -8,6 +8,7 @@ import { signatureHtml } from "../lib/signature";
 import { useStore } from "../store";
 import type { Contact, Draft } from "../types";
 import { mod } from "../lib/keys";
+import { AttachButton, FileChip, SignatureSelect, useDraftSaving, useSignature } from "./composeParts";
 
 const field = "flex items-center gap-3 border-b border-edge py-2";
 const label = "w-16 flex-none text-ink2";
@@ -171,11 +172,8 @@ function morning(weekday: number | null): number {
 export function Composer({ className }: { className: string }) {
   const draft = useStore((s) => s.draft)!;
   const accounts = useStore((s) => s.accounts);
-  const signatures = useStore((s) => s.signatures);
-  const defaults = useStore((s) => s.signatureDefaults);
   const closeCompose = useStore((s) => s.closeCompose);
   const send = useStore((s) => s.send);
-  const saveDraft = useStore((s) => s.saveDraft);
   const deleteDraft = useStore((s) => s.deleteDraft);
   // A draft selected in the list is shown without the cursor in it, so the list keys still work.
   const [focus] = useState(() => useStore.getState().composeFocus);
@@ -194,69 +192,17 @@ export function Composer({ className }: { className: string }) {
   const [later, setLater] = useState("");
   const html = useRef(draft.html);
 
-  // The account's default signature for this kind of message; the user can switch.
-  const defaultId = useMemo(() => {
-    const d = defaults.find((x) => x.accountId === accountId);
-    return (draft.isReply ? d?.replyId : d?.newId) ?? null;
-  }, [defaults, accountId, draft.isReply]);
-  const [signatureId, setSignatureId] = useState<number | null>(defaultId);
-  useEffect(() => setSignatureId(defaultId), [defaultId]);
-  const signature = signatures.find((s) => s.id === signatureId);
+  const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(accountId, draft.isReply, draft.signatureId);
 
   // ----- saving as a draft, automatically -----
-  const draftId = useRef(draft.id);
-  /** Changed since the last save. */
-  const dirty = useRef(false);
-  /** Sent or discarded: nothing more may be saved. */
-  const done = useRef(false);
-  /** Saves run one after another, so a new draft is never stored twice. */
-  const saving = useRef(Promise.resolve());
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [saved, setSaved] = useState(draft.id !== undefined);
-
-  const snapshot = (): Draft => ({ ...draft, id: draftId.current, accountId, to, cc, bcc, subject, html: html.current, attachments: files, forwarded: draft.forwarded ? { ...draft.forwarded, items: forwarded } : undefined });
-  const latest = useRef(snapshot);
-  latest.current = snapshot;
-
-  /** Save now, if anything changed. Uses only refs, so it also works while the composer closes. */
-  const flush = useRef(() => {
-    clearTimeout(timer.current);
-    if (!dirty.current || done.current) return;
-    dirty.current = false;
-    saving.current = saving.current.then(async () => {
-      if (done.current) return;
-      try {
-        draftId.current = await saveDraft(latest.current());
-        setSaved(true);
-      } catch (e) {
-        console.error("save_draft failed", e);
-      }
-    });
-  }).current;
-
-  /** Note a change; the draft is saved shortly after the user stops typing. */
-  function touch() {
-    dirty.current = true;
-    setSaved(false);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(flush, 1500);
-  }
+  const snapshot = (): Draft => ({ ...draft, accountId, to, cc, bcc, subject, html: html.current, attachments: files, signatureId: chosenId, forwarded: draft.forwarded ? { ...draft.forwarded, items: forwarded } : undefined });
+  const { draftId, saved, touch, finish, resume, current } = useDraftSaving(draft.id, snapshot);
   const edited =
     <T,>(set: (value: T) => void) =>
     (value: T) => {
       set(value);
       touch();
     };
-
-  // Opening another message or folder closes the composer: keep what was written.
-  useEffect(() => flush, [flush]);
-
-  /** Stop saving and wait for a save that is under way. */
-  async function finish() {
-    done.current = true;
-    clearTimeout(timer.current);
-    await saving.current;
-  }
 
   async function submit(sendAt?: number) {
     if (busy) return;
@@ -265,9 +211,9 @@ export function Composer({ className }: { className: string }) {
     setBusy(true);
     try {
       await finish();
-      await send(snapshot(), signature, sendAt);
+      await send(current(), signature, sendAt);
     } catch (e) {
-      done.current = false;
+      resume();
       setError(errorText(e));
       setBusy(false);
     }
@@ -402,23 +348,15 @@ export function Composer({ className }: { className: string }) {
             </span>
           ))}
           {files.map((path) => (
-            <span key={path} className="inline-flex items-center gap-1.5 rounded-[10px] border border-edge py-1 pr-1 pl-2.5 text-ink2" title={path}>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 hover:text-ink hover:underline"
-                title={`Open ${path}`}
-                onClick={() => void backend.openPickedFile(path).catch((e) => setError(errorText(e)))}
-              >
-                <IconPaperclip size={15} />
-                {path.split(/[\\/]/).pop()}
-              </button>
-              <IconButton label="Remove attachment" className="size-6" onClick={() => {
-                  setFiles((f) => f.filter((p) => p !== path));
-                  touch();
-                }}>
-                <IconX size={14} />
-              </IconButton>
-            </span>
+            <FileChip
+              key={path}
+              path={path}
+              onError={(e) => setError(errorText(e))}
+              onRemove={() => {
+                setFiles((f) => f.filter((p) => p !== path));
+                touch();
+              }}
+            />
           ))}
         </div>
       )}
@@ -435,26 +373,8 @@ export function Composer({ className }: { className: string }) {
         }}
         toolbarEnd={
           <>
-            <button type="button" onClick={() => void attach()} className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[13px] text-ink2 hover:bg-hover">
-              <IconPaperclip size={16} /> Attach
-            </button>
-            <label className="flex items-center gap-1 text-[13px] text-ink2">
-              <IconSignature size={16} />
-              <span className="sr-only">Signature</span>
-              <select
-                value={signatureId ?? ""}
-                onChange={(e) => setSignatureId(e.target.value ? Number(e.target.value) : null)}
-                className="bg-transparent text-ink outline-none"
-                aria-label="Signature"
-              >
-                <option value="">No signature</option>
-                {signatures.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <AttachButton onClick={() => void attach()} />
+            <SignatureSelect signatures={signatures} value={signatureId} onChange={edited(setSignatureId)} />
           </>
         }
       />

@@ -1,0 +1,266 @@
+import { IconArrowsMaximize, IconCornerUpLeft, IconTrash } from "@tabler/icons-react";
+import { useEffect, useRef, useState } from "react";
+import { backend, errorText } from "../backend";
+import { RichText, focusRichText } from "../components/RichText";
+import { IconButton } from "../components/ui";
+import { mod } from "../lib/keys";
+import { signatureHtml } from "../lib/signature";
+import { replyDraft, replyRecipients, useStore } from "../store";
+import type { Draft, MessageDetail } from "../types";
+import { AttachButton, FileChip, SignatureSelect, useDraftSaving, useSignature } from "./composeParts";
+
+/** A reply to `m` saved earlier from this box or the composer, to carry on with. */
+function savedReply(m: MessageDetail): Draft | undefined {
+  // Mail without a Message-ID is found by what the draft keeps of it. The id alone is not enough:
+  // a later message can get the id of a deleted one.
+  const same = (r: Draft["replyTo"]) => r !== undefined && r.id === m.id && r.date === m.date && r.from === m.fromAddress;
+  const answers = (d: Draft) => (m.messageIdHeader ? d.inReplyTo === m.messageIdHeader : !d.inReplyTo && same(d.replyTo));
+  return useStore
+    .getState()
+    .drafts.filter((d) => d.isReply && !d.forwarded && d.accountId === m.accountId && answers(d))
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+}
+
+/**
+ * Saves of a reply that were still running when its box went away, by the message replied to.
+ * A box opened for the same message waits for them, so it starts from what was written last
+ * and with the id of the draft, instead of an older text or a second draft.
+ */
+const leaving = new Map<string, Promise<void>>();
+const replyKey = (m: MessageDetail) => `${m.accountId} ${m.messageIdHeader ?? `#${m.id}`}`;
+
+const closedBox = "flex w-full flex-none items-center gap-2 rounded-[14px] border border-edge px-4 py-2.5 text-left text-ink3";
+
+/**
+ * The reply box at the bottom of the reading pane, where it stays while the message scrolls. It
+ * starts as one line; clicking it, Reply (Ctrl+R) or Reply all (Ctrl+Shift+R) opens the same
+ * editor the composer uses, saved as a draft as you type. Left empty, it goes back to one line
+ * when you click elsewhere. Bcc and sending later are in the full composer, which carries on
+ * with the same draft.
+ */
+export function InlineReply({ m }: { m: MessageDetail }) {
+  // A new box after sending or discarding, so nothing of the old one is left.
+  const [round, setRound] = useState(0);
+  const [waiting, setWaiting] = useState(() => leaving.has(replyKey(m)));
+  // Reply or Reply all pressed while waiting is not lost: the box counts requests from here on.
+  const [since] = useState(() => useStore.getState().replyRequest.n);
+  useEffect(() => {
+    const save = leaving.get(replyKey(m));
+    if (!save) return setWaiting(false);
+    let here = true;
+    void save.then(() => here && setWaiting(false));
+    return () => {
+      here = false;
+    };
+  }, []);
+  // The one line of a closed box, for the moment the last save takes.
+  if (waiting) {
+    return (
+      <div className={closedBox} aria-busy="true">
+        <IconCornerUpLeft size={17} stroke={1.6} />
+        <span className="truncate">Reply to {m.fromName || m.fromAddress}</span>
+      </div>
+    );
+  }
+  return <ReplyBox key={round} m={m} since={round === 0 ? since : undefined} onDone={() => setRound((r) => r + 1)} />;
+}
+
+/** `since`: the number of reply requests when the message was opened, if the box could only be shown later. */
+function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDone: () => void }) {
+  const send = useStore((s) => s.send);
+  const deleteDraft = useStore((s) => s.deleteDraft);
+  const compose = useStore((s) => s.compose);
+  const showToast = useStore((s) => s.showToast);
+  const replyRequest = useStore((s) => s.replyRequest);
+  const own = useStore((s) => s.accounts.find((a) => a.id === m.accountId)?.address ?? "");
+
+  const [start] = useState(() => savedReply(m) ?? replyDraft(m));
+  // A saved reply comes back open, but without the cursor: just looking at the message must
+  // leave the keyboard with the message list. Opening it yourself puts the cursor in it.
+  // Reply pressed before the box could be shown asks for the cursor like any other request.
+  const [open, setOpen] = useState<"closed" | "restored" | "asked">(() =>
+    start.id === undefined ? "closed" : since !== undefined && since !== useStore.getState().replyRequest.n ? "asked" : "restored",
+  );
+  const [recipients, setRecipients] = useState({ to: start.to, cc: start.cc });
+  const [files, setFiles] = useState(start.attachments);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const html = useRef(start.html);
+  const box = useRef<HTMLDivElement>(null);
+
+  const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(start.accountId, true, start.signatureId);
+  const snapshot = (): Draft => ({ ...start, ...recipients, html: html.current, attachments: files, signatureId: chosenId });
+  const { draftId, saved, touch, flush, finish, resume, current, stored } = useDraftSaving(start.id, snapshot);
+
+  // Leaving the message saves what was written; a box opened again before that is stored waits for it.
+  useEffect(
+    () => () => {
+      flush();
+      const key = replyKey(m);
+      const save = stored();
+      leaving.set(key, save);
+      void save.then(() => leaving.get(key) === save && leaving.delete(key));
+    },
+    [],
+  );
+
+  // Reply and Reply all open the box; only requests made while this message is open count.
+  // Each one also decides who the answer goes to; what is already written stays.
+  const seen = useRef(since ?? replyRequest.n);
+  useEffect(() => {
+    if (replyRequest.n === seen.current) return;
+    seen.current = replyRequest.n;
+    const wanted = replyRecipients(m, replyRequest.everyone, own);
+    if (wanted.to !== recipients.to || wanted.cc !== recipients.cc) {
+      setRecipients(wanted);
+      if (html.current || draftId.current !== undefined) touch();
+    }
+    if (open === "closed") setOpen("asked");
+    else focusEditor();
+  }, [replyRequest, open]);
+  function focusEditor() {
+    focusRichText(box.current);
+  }
+
+  /** Back to one line when the box is left with nothing in it, so it stops covering the message. */
+  function leave(e: React.FocusEvent) {
+    // A file dialog or another window taking the focus is not leaving the box.
+    if (box.current?.contains(e.relatedTarget) || !document.hasFocus()) return;
+    if (!busy && !html.current && files.length === 0 && draftId.current === undefined) setOpen("closed");
+  }
+
+  async function submit() {
+    if (busy) return;
+    if (!html.current && files.length === 0) return focusEditor();
+    setError("");
+    setBusy(true);
+    try {
+      await finish();
+      await send(current(), signature);
+      onDone();
+    } catch (e) {
+      resume();
+      setError(errorText(e));
+      setBusy(false);
+    }
+  }
+
+  async function discard() {
+    await finish();
+    if (draftId.current !== undefined) await deleteDraft(draftId.current);
+    onDone();
+  }
+
+  /** Carry on in the full composer, for Cc, Bcc or sending later. */
+  async function expand() {
+    await finish({ save: true });
+    compose(current());
+  }
+
+  async function attach() {
+    try {
+      const picked = await backend.pickFiles();
+      setFiles((f) => [...f, ...picked.filter((p) => !f.includes(p))]);
+      touch();
+    } catch (e) {
+      showToast(errorText(e));
+    }
+  }
+
+  // A reply saved from the full composer may have copies; they go along, so they are shown.
+  const to = [recipients.to, recipients.cc && `cc ${recipients.cc}`, start.bcc && `bcc ${start.bcc}`].filter(Boolean).join(", ");
+
+  if (open === "closed") {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen("asked")}
+        className={`${closedBox} hover:border-line`}
+      >
+        <IconCornerUpLeft size={17} stroke={1.6} />
+        <span className="truncate">Reply to {m.fromName || m.fromAddress}</span>
+      </button>
+    );
+  }
+
+  return (
+    <div
+      ref={box}
+      className="flex flex-none flex-col rounded-[14px] border border-line px-4 pt-3 pb-2.5"
+      onBlur={leave}
+      aria-label={`Reply to ${m.fromName || m.fromAddress}`}
+      role="group"
+      // Capture: send before the editor turns Ctrl+Enter into a line break.
+      onKeyDownCapture={(e) => {
+        if (mod(e) && e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          void submit();
+        }
+      }}
+    >
+      <div className="mb-2 flex items-center gap-2 text-[13px] text-ink3">
+        <span className="min-w-0 flex-1 truncate">To {to}</span>
+        <span role="status">{saved ? "Draft saved" : ""}</span>
+      </div>
+      {/* Attachments above the text, as in the reading pane and the composer. */}
+      {files.length > 0 && (
+        <div className="mb-2.5 flex flex-wrap gap-2">
+          {files.map((path) => (
+            <FileChip
+              key={path}
+              path={path}
+              onError={(e) => setError(errorText(e))}
+              onRemove={() => {
+                setFiles((f) => f.filter((p) => p !== path));
+                touch();
+              }}
+            />
+          ))}
+        </div>
+      )}
+      <RichText
+        className="max-h-[40vh] min-h-28"
+        label={`Reply to ${m.fromName || m.fromAddress}`}
+        initial={start.html}
+        autoFocus={open === "asked"}
+        onChange={(value) => {
+          if (value === html.current) return; // the editor also reports its starting text
+          html.current = value;
+          touch();
+        }}
+        toolbarEnd={
+          <>
+            <AttachButton onClick={() => void attach()} />
+            <SignatureSelect
+              signatures={signatures}
+              value={signatureId}
+              onChange={(id) => {
+                setSignatureId(id);
+                touch();
+              }}
+            />
+          </>
+        }
+      />
+      {signature && <div className="rich selectable mt-2 flex-none border-t border-dashed border-edge pt-2.5 text-ink2" dangerouslySetInnerHTML={{ __html: signatureHtml(signature) }} />}
+      {error && (
+        <p className="selectable mt-2 rounded-[10px] bg-canvas px-3 py-2 text-[13px] text-danger" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="mt-2 flex items-center gap-1">
+        <span className="text-xs text-ink3">The original message is included below your text.</span>
+        <IconButton label="Discard reply" className="ml-auto" onClick={() => void discard()}>
+          <IconTrash size={18} />
+        </IconButton>
+        <IconButton label="Open in the composer (Cc, Bcc, send later)" onClick={() => void expand()}>
+          <IconArrowsMaximize size={18} />
+        </IconButton>
+        <button type="button" className="ml-1 rounded-lg bg-ink px-4 py-1.5 text-card hover:opacity-90" onClick={() => void submit()}>
+          {busy ? "Sending…" : "Send"}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -139,9 +139,12 @@ interface State {
   /** Open a link from mail: `mailto:` in the composer, web addresses in the browser. */
   openLink: (url: string) => void;
   /** Open the composer on a reply or forward of the open message; `html` is text already typed. */
-  reply: (kind: "reply" | "reply-all" | "forward", html?: string) => void;
+  /** Open the full composer to forward the open message. */
+  forward: () => void;
   /** Send a short reply to the open message straight from the reading pane. */
-  quickReply: (text: string) => Promise<void>;
+  /** The latest request to open the reply box above the open message (Reply, Reply all); `n` counts them. */
+  replyRequest: { n: number; everyone: boolean };
+  openReply: (everyone?: boolean) => void;
   closeCompose: () => void;
   /** Keep a draft on this computer. Returns its id. */
   saveDraft: (draft: Draft) => Promise<number>;
@@ -253,6 +256,31 @@ function forwardedText(m: MessageDetail): string {
 
 const prefixed = (prefix: string, subject: string) => (new RegExp(`^${prefix}:`, "i").test(subject) ? subject : `${prefix}: ${subject}`);
 
+/** Who a reply to `m` goes to: the sender, and with `everyone` also the other recipients, leaving out `own` (the account's address). */
+export function replyRecipients(m: MessageDetail, everyone: boolean, own: string): { to: string; cc: string } {
+  const sender = m.fromName && m.fromName !== m.fromAddress ? `${m.fromName.replace(/[,;<>"]/g, " ")} <${m.fromAddress}>` : m.fromAddress;
+  if (!everyone) return { to: sender, cc: "" };
+  const notMe = (list: string) => list.split(",").map((x) => x.trim()).filter((x) => x && !x.toLowerCase().includes(own.toLowerCase())).join(", ");
+  return { to: [sender, notMe(m.toAddresses)].filter(Boolean).join(", "), cc: notMe(m.ccAddresses) };
+}
+
+/** A reply to the sender of `m`, with nothing typed yet. */
+export function replyDraft(m: MessageDetail): Draft {
+  return {
+    accountId: m.accountId,
+    ...replyRecipients(m, false, ""),
+    bcc: "",
+    subject: prefixed("Re", m.subject),
+    html: "",
+    quote: quoteOf(m, false),
+    inReplyTo: m.messageIdHeader,
+    references: [m.references, m.messageIdHeader].filter(Boolean).join(" ") || null,
+    replyTo: { id: m.id, date: m.date, from: m.fromAddress },
+    attachments: [],
+    isReply: true,
+  };
+}
+
 export const useStore = create<State>((set, get) => {
   /** What the list chips ask for: (Focused / Other split, unread or flagged only). "Other" is the mailings of an inbox. */
   const narrowed = (): [boolean | null, "unread" | "flagged" | null] => {
@@ -350,6 +378,7 @@ export const useStore = create<State>((set, get) => {
     composeFocus: true,
     discardOpenDraft: null,
     drafts: [],
+    replyRequest: { n: 0, everyone: false },
     dialog: null,
     editingAccount: null,
     sourceOf: null,
@@ -637,55 +666,20 @@ export const useStore = create<State>((set, get) => {
       get().compose({ to: mail.to, cc: mail.cc, subject: mail.subject, html, ...(accountId === undefined ? {} : { accountId }) });
     },
 
-    quickReply: async (text) => {
-      const m = get().detail;
-      if (!m || !text.trim()) return;
-      const own = get().accounts.find((a) => a.id === m.accountId);
-      const sender = m.fromName && m.fromName !== m.fromAddress ? `${m.fromName.replace(/[,;<>"]/g, " ")} <${m.fromAddress}>` : m.fromAddress;
-      const html = text
-        .trim()
-        .split(/\n{2,}/)
-        .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
-        .join("");
-      const draft: Draft = {
-        accountId: m.accountId,
-        to: sender,
-        cc: "",
-        bcc: "",
-        subject: prefixed("Re", m.subject),
-        html,
-        quote: quoteOf(m, false),
-        inReplyTo: m.messageIdHeader,
-        references: [m.references, m.messageIdHeader].filter(Boolean).join(" ") || null,
-        attachments: [],
-        isReply: true,
-      };
-      // The account's usual signature for replies goes along, as it would from the composer.
-      const replyId = get().signatureDefaults.find((d) => d.accountId === own?.id)?.replyId;
-      await get().send(draft, get().signatures.find((s) => s.id === replyId));
-    },
+    openReply: (everyone = false) => set((s) => ({ replyRequest: { n: s.replyRequest.n + 1, everyone } })),
 
-    reply: (kind, html = "") => {
+    forward: () => {
       const m = get().detail;
       if (!m) return;
-      const own = get().accounts.find((a) => a.id === m.accountId)?.address.toLowerCase() ?? "";
-      const notMe = (list: string) => list.split(",").map((x) => x.trim()).filter((x) => x && !x.toLowerCase().includes(own)).join(", ");
-      const sender = m.fromName && m.fromName !== m.fromAddress ? `${m.fromName.replace(/[,;<>"]/g, " ")} <${m.fromAddress}>` : m.fromAddress;
-      const base = { accountId: m.accountId, quote: quoteOf(m, kind === "forward"), isReply: true, html };
-      const threading = { inReplyTo: m.messageIdHeader, references: [m.references, m.messageIdHeader].filter(Boolean).join(" ") || null };
-      if (kind === "forward") {
-        // The forwarded text is editable, and the original's attachments go along unless removed.
-        const items = m.attachments.map((a, index) => ({ index, name: a.name, size: a.size }));
-        get().compose({
-          ...base,
-          quote: "",
-          html: `${html || "<p></p>"}${forwardedText(m)}`,
-          subject: prefixed("Fw", m.subject),
-          forwarded: items.length ? { messageId: m.id, items } : undefined,
-        });
-      }
-      else if (kind === "reply") get().compose({ ...base, ...threading, to: sender, subject: prefixed("Re", m.subject) });
-      else get().compose({ ...base, ...threading, to: [sender, notMe(m.toAddresses)].filter(Boolean).join(", "), cc: notMe(m.ccAddresses), subject: prefixed("Re", m.subject) });
+      // The forwarded text is editable, and the original's attachments go along unless removed.
+      const items = m.attachments.map((a, index) => ({ index, name: a.name, size: a.size }));
+      get().compose({
+        accountId: m.accountId,
+        isReply: true,
+        html: `<p></p>${forwardedText(m)}`,
+        subject: prefixed("Fw", m.subject),
+        forwarded: items.length ? { messageId: m.id, items } : undefined,
+      });
     },
 
     closeCompose: () => set({ draft: null }),

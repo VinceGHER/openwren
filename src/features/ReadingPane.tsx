@@ -16,25 +16,23 @@ import {
   IconFolderShare,
   IconMail,
   IconMailOpened,
-  IconPaperclip,
   IconPencil,
   IconPin,
-  IconSignature,
   IconTag,
   IconTrash,
 } from "@tabler/icons-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { backend, errorText } from "../backend";
 import { Avatar, Button, CategoryDot, IconButton, Marked, Menu, categories } from "../components/ui";
 import type { MenuItem } from "../components/ui";
 import { longTime, shortTime } from "../lib/dates";
+import { InlineReply } from "./InlineReply";
 import { authProblem, cleanMail, nameProblem, senderConfirmed } from "../lib/privacy";
 import { fileSize } from "../lib/search";
 import { useStore } from "../store";
 import { Composer } from "./Composer";
 import { HtmlBody } from "./HtmlBody";
 import { messageMenu, moveItems, snoozeItems } from "./actions";
-import { mod } from "../lib/keys";
 
 const shell = "min-w-0 flex-1 overflow-y-auto bg-card";
 
@@ -81,74 +79,6 @@ function CategoryRow({ m, close }: { m: { id: number; categories: string[] }; cl
           />
         );
       })}
-    </div>
-  );
-}
-
-/**
- * The reply box under a message. A short answer can be typed and sent right here;
- * attaching a file, changing the signature or forwarding opens the full composer
- * with what was typed carried over.
- */
-function QuickReply({ to }: { to: string }) {
-  const { quickReply, reply, showToast } = useStore.getState();
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const box = useRef<HTMLTextAreaElement>(null);
-  const asHtml = () =>
-    text
-      .trim()
-      .split(/\n{2,}/)
-      .filter(Boolean)
-      .map((p) => `<p>${p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>")}</p>`)
-      .join("");
-  async function send() {
-    if (busy) return;
-    if (!text.trim()) return box.current?.focus();
-    setBusy(true);
-    try {
-      await quickReply(text);
-      setText("");
-    } catch (e) {
-      showToast(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  const tool = "rounded-md p-1.5 text-ink3 hover:bg-hover hover:text-ink";
-  return (
-    <div className="mt-auto flex-none pt-7">
-      <div className="rounded-[14px] border border-edge px-4 pt-3 pb-2.5 focus-within:border-line">
-        <textarea
-          id="quick-reply"
-          ref={box}
-          value={text}
-          rows={Math.min(8, Math.max(2, text.split("\n").length))}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            // Keep typing keys (Delete, arrows) away from the message shortcuts.
-            e.stopPropagation();
-            if (mod(e) && e.key === "Enter") void send();
-          }}
-          placeholder={`Reply to ${to}`}
-          aria-label={`Reply to ${to}`}
-          className="selectable block w-full resize-none bg-transparent outline-none placeholder:text-ink3"
-        />
-        <div className="mt-1 flex items-center gap-1">
-          <button type="button" aria-label="Attach a file" title="Attach a file" className={tool} onClick={() => reply("reply", asHtml())}>
-            <IconPaperclip size={18} stroke={1.6} />
-          </button>
-          <button type="button" aria-label="Signature and formatting" title="Signature and formatting" className={tool} onClick={() => reply("reply", asHtml())}>
-            <IconSignature size={18} stroke={1.6} />
-          </button>
-          <button type="button" className="ml-auto rounded-md px-2.5 py-1.5 text-ink2 hover:bg-hover" onClick={() => reply("forward", asHtml())}>
-            Forward
-          </button>
-          <button type="button" className="rounded-lg bg-ink px-4 py-1.5 text-card hover:opacity-90" onClick={() => void send()}>
-            {busy ? "Sending…" : "Send"}
-          </button>
-        </div>
-      </div>
     </div>
   );
 }
@@ -279,7 +209,7 @@ export function ReadingPane() {
   const threadHidden = useStore((s) => s.settings.thread_collapsed === "yes");
   const setSetting = useStore((s) => s.setSetting);
   const cleaned = useMemo(() => (m?.html ? cleanMail(m.html, blockTrackers) : null), [m?.id, m?.html, blockTrackers]);
-  const { setFlags, moveMessages, deleteMessages, selectMessage, reply, setDialog, showToast, targets } = useStore.getState();
+  const { setFlags, moveMessages, deleteMessages, selectMessage, forward, openReply, setDialog, showToast, targets } = useStore.getState();
   const now = useMemo(() => new Date(), [m]);
 
   if (draft) return <Composer key={`${draft.id ?? "new"}-${draft.inReplyTo}-${draft.subject}`} className={shell} />;
@@ -355,7 +285,7 @@ export function ReadingPane() {
   // The right-click menu already knows how to do these; borrow them by name.
   const borrowed = (...labels: string[]) => messageMenu(m).filter((item) => item !== "divider" && "onSelect" in item && labels.includes(item.label));
   const moreItems: MenuItem[] = [
-    { label: "Reply all", icon: <IconArrowBackUpDouble size={16} />, onSelect: () => reply("reply-all") },
+    { label: "Reply all", icon: <IconArrowBackUpDouble size={16} />, onSelect: () => openReply(true) },
     { label: "Move to", icon: <IconFolderShare size={16} />, submenu: moveItems(m) },
     { custom: (close) => <CategoryRow m={m} close={close} /> },
     "divider",
@@ -374,7 +304,7 @@ export function ReadingPane() {
 
   return (
     // Focusable, to take the keyboard from the message frame (see HtmlBody).
-    <section className={`${shell} flex flex-col px-7 pt-3 pb-5 outline-none`} aria-label="Reading pane" tabIndex={-1}>
+    <section className={`${shell} flex flex-col px-7 pt-3 outline-none ${isDraft ? "pb-5" : ""}`} aria-label="Reading pane" tabIndex={-1}>
       {/* The three everyday actions on the left; filing on the right; everything else under "More". */}
       <div className="mb-2.5 -ml-1.5 flex flex-none items-center gap-0.5 text-ink2" role="toolbar" aria-label="Message actions">
         <IconButton label="Archive" onClick={() => void moveMessages([m.id], { role: "archive" })}>
@@ -399,17 +329,12 @@ export function ReadingPane() {
           {!isDraft && (
             <IconButton
               label="Reply"
-              onClick={() => {
-                // Jump to the reply box at the bottom and start typing there.
-                const box = document.getElementById("quick-reply");
-                box?.scrollIntoView({ block: "nearest" });
-                box?.focus();
-              }}
+              onClick={() => openReply()}
             >
               <IconArrowBackUp size={19} />
             </IconButton>
           )}
-          <IconButton label="Forward" onClick={() => reply("forward")}>
+          <IconButton label="Forward" onClick={forward}>
             <IconArrowForwardUp size={19} />
           </IconButton>
           <Menu label="More actions" align="right" button={<IconDots size={19} />} items={moreItems} />
@@ -506,7 +431,13 @@ export function ReadingPane() {
         </div>
       )}
 
-      {!isDraft && <QuickReply key={`reply-${m.id}`} to={m.fromName || m.fromAddress} />}
+      {/* The reply box stays at the bottom of the pane while the message scrolls behind it. It
+          brings the pane's bottom padding itself: it cannot stick inside the pane's own. */}
+      {!isDraft && (
+        <div className="sticky bottom-0 -mx-7 mt-auto bg-card px-7 py-4">
+          <InlineReply key={`reply-${m.id}`} m={m} />
+        </div>
+      )}
     </section>
   );
 }

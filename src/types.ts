@@ -134,10 +134,18 @@ export interface Draft {
   quote: string;
   inReplyTo: string | null;
   references: string | null;
+  /**
+   * When replying: the message answered. Finds the draft again when that message has no Message-ID.
+   * The id is the one on this computer, which a later message can get once this one is deleted,
+   * so the date and the sender are kept to tell them apart.
+   */
+  replyTo?: { id: number; date: number; from: string };
   /** Paths of files to attach. */
   attachments: string[];
   /** True for replies and forwards, which may use a different default signature. */
   isReply: boolean;
+  /** The signature chosen for this draft (null: none). Unset: the account's default. */
+  signatureId?: number | null;
   /** When forwarding: the original message and which of its attachments go along. */
   forwarded?: { messageId: number; items: { index: number; name: string; size: number }[] };
 }
