@@ -242,8 +242,8 @@ export interface Flags {
 /** What is asked of a model. The engine builds the text that is sent. */
 export type AiRequestInput =
   | { kind: "summary"; messageId: number; warned: boolean }
-  | { kind: "reply"; messageId: number; note: string; warned: boolean }
-  | { kind: "draft"; accountId: number; to: string; note: string }
+  | { kind: "reply"; messageId: number; note: string; warned: boolean; signed: boolean }
+  | { kind: "draft"; accountId: number; to: string; note: string; signed: boolean }
   | { kind: "rewrite"; text: string; instruction: string };
 
 export interface AiAnswer {

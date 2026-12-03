@@ -114,6 +114,8 @@ function Model() {
       <div className={heading}>What it may do</div>
       <OnOff label="Summaries" on={settings.ai_summaries !== "off"} onChange={(on) => void setSetting("ai_summaries", on ? "on" : "off")} />
       <p className={note}>One or two sentences above a conversation, when you click "Summarise".</p>
+      <OnOff label="Write and rewrite" on={settings.ai_write !== "off"} onChange={(on) => void setSetting("ai_write", on ? "on" : "off")} />
+      <p className={note}>A draft from a short note with "Write for me", and a change to text you select while writing. You always press Send yourself.</p>
     </>
   );
 }

@@ -43,9 +43,18 @@ pub enum Request {
         note: String,
         #[serde(default)]
         warned: bool,
+        /// True when the user's signature follows the text, so the reply must not end with a name.
+        #[serde(default)]
+        signed: bool,
     },
     /// A new mail, written from the user's note.
-    Draft { account_id: i64, to: String, note: String },
+    Draft {
+        account_id: i64,
+        to: String,
+        note: String,
+        #[serde(default)]
+        signed: bool,
+    },
     /// Selected text, changed as the instruction says.
     Rewrite { text: String, instruction: String },
 }
@@ -109,6 +118,15 @@ impl Prepared {
 
 fn never_send(conn: &Connection) -> Result<Vec<Never>> {
     Ok(db::get_setting(conn, "ai_never_send")?.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
+}
+
+/// How a text ends. With a signature below it, a name at the end would stand there twice.
+fn ending(signed: bool) -> &'static str {
+    if signed {
+        "a closing phrase without a name, since the writer's signature follows"
+    } else {
+        "a sign-off with the writer's name"
+    }
 }
 
 fn date(seconds: i64) -> String {
@@ -175,7 +193,7 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                 summary_of: Some(*message_id),
             },
         },
-        Request::Reply { message_id, note, warned } => match conversation(conn, *message_id, *warned, &mut mask)? {
+        Request::Reply { message_id, note, warned, signed } => match conversation(conn, *message_id, *warned, &mut mask)? {
             Err((subject, reason)) => held("reply", subject, reason),
             Ok((subject, text)) => {
                 let account: i64 = conn.query_row("SELECT account_id FROM messages WHERE id = ?1", [message_id], |r| r.get(0))?;
@@ -184,7 +202,7 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                 Prepared {
                     kind: "reply",
                     subject,
-                    system: format!("You write a reply to the last message of an email conversation, for the person who received it, from that person's short note. Write only the text of the reply: a greeting, what the note says, and a sign-off with the writer's name. No subject line. Write in the language of the conversation and keep it short. {ABOUT_THE_MAIL}"),
+                    system: format!("You write a reply to the last message of an email conversation, for the person who received it, from that person's short note. Write only the text of the reply: a greeting, what the note says, and {}. No subject line. Write in the language of the conversation and keep it short. {ABOUT_THE_MAIL}", ending(*signed)),
                     user: format!("The writer's name: {name}\nThe writer's note: {note}\n\nThe conversation:\n\n{text}"),
                     mask,
                     held: None,
@@ -192,13 +210,13 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                 }
             }
         },
-        Request::Draft { account_id, to, note } => {
+        Request::Draft { account_id, to, note, signed } => {
             let name = name_of(*account_id)?;
             let user = mask.hide(&format!("The writer's name: {name}\nTo: {}\nThe writer's note: {}", to.trim(), note.trim()));
             Prepared {
                 kind: "draft",
                 subject: note.trim().chars().take(80).collect(),
-                system: format!("You write a new email from the writer's short note. The first line of your answer is \"Subject: \" followed by a short subject. Then an empty line, then the text of the mail: a greeting, what the note says, and a sign-off with the writer's name. Write in the language of the note and keep it short. {ABOUT_THE_MAIL}"),
+                system: format!("You write a new email from the writer's short note. The first line of your answer is \"Subject: \" followed by a short subject. Then an empty line, then the text of the mail: a greeting, what the note says, and {}. Write in the language of the note and keep it short. {ABOUT_THE_MAIL}", ending(*signed)),
                 user,
                 mask,
                 held: None,
@@ -450,7 +468,7 @@ mod tests {
     fn a_message_on_the_never_send_list_is_held_back() {
         let (conn, id) = mailbox();
         db::set_setting(&conn, "ai_never_send", r#"[{"kind":"domain","value":"contoso.example"}]"#).unwrap();
-        let prepared = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false }).unwrap();
+        let prepared = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
         assert!(prepared.held.unwrap().starts_with("contoso.example is on your never-send list"));
         assert_eq!(prepared.user, "");
     }
@@ -470,10 +488,11 @@ mod tests {
     #[test]
     fn a_note_and_recipients_are_masked_too() {
         let (conn, _) = mailbox();
-        let prepared = prepare(&conn, &Request::Draft { account_id: 1, to: "Mona Kane <mona@example.org>".into(), note: "ask her to call 044 123 45 67".into() }).unwrap();
+        let prepared = prepare(&conn, &Request::Draft { account_id: 1, to: "Mona Kane <mona@example.org>".into(), note: "ask her to call 044 123 45 67".into(), signed: true }).unwrap();
         assert!(prepared.user.contains("To: Mona Kane <[EMAIL_1]>"));
         assert!(prepared.user.contains("ask her to call [PHONE_1]"));
         assert!(prepared.user.contains("The writer's name: Katy"));
+        assert!(prepared.system.contains("without a name"), "a signature follows, so no name at the end");
     }
 
     #[test]

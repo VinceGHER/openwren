@@ -9,6 +9,9 @@ import { useStore } from "../store";
 import type { Contact, Draft } from "../types";
 import { mod } from "../lib/keys";
 import { AttachButton, FileChip, SignatureSelect, useDraftSaving, useSignature } from "./composeParts";
+import type { Editor } from "@tiptap/react";
+import { aiOn } from "../lib/ai";
+import { Assist, WriteButton } from "./ai/Assist";
 
 const field = "flex items-center gap-3 border-b border-edge py-2";
 const label = "w-16 flex-none text-ink2";
@@ -191,6 +194,10 @@ export function Composer({ className }: { className: string }) {
   const [busy, setBusy] = useState(false);
   const [later, setLater] = useState("");
   const html = useRef(draft.html);
+  // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
+  const assist = useStore((s) => aiOn(s.settings, "write"));
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [writing, setWriting] = useState(false);
 
   const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(accountId, draft.isReply, draft.signatureId);
 
@@ -361,9 +368,23 @@ export function Composer({ className }: { className: string }) {
         </div>
       )}
 
+      {assist && (
+        <div className="mt-2.5 flex-none empty:hidden">
+          <Assist
+            editor={editor}
+            writing={writing}
+            setWriting={setWriting}
+            placeholder="What should this mail say?"
+            request={(note) => ({ kind: "draft", accountId, to, note, signed: !!signature })}
+            // A subject already written stays.
+            onSubject={(written) => !subject.trim() && edited(setSubject)(written)}
+          />
+        </div>
+      )}
       <RichText
         className="mt-2.5 min-h-40 flex-1"
         label="Message"
+        onEditor={setEditor}
         initial={draft.html}
         autoFocus={focus && draft.to !== ""}
         onChange={(value) => {
@@ -373,6 +394,7 @@ export function Composer({ className }: { className: string }) {
         }}
         toolbarEnd={
           <>
+            {assist && <WriteButton on={writing} onClick={() => setWriting(!writing)} />}
             <AttachButton onClick={() => void attach()} />
             <SignatureSelect signatures={signatures} value={signatureId} onChange={edited(setSignatureId)} />
           </>

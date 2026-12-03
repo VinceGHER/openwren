@@ -1,6 +1,7 @@
 import { IconBold, IconItalic, IconLink, IconList, IconListNumbers, IconUnderline } from "@tabler/icons-react";
 import { Editor, EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { useEffect } from "react";
 import type { ReactNode } from "react";
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   className?: string;
   /** Extra controls at the right end of the toolbar. */
   toolbarEnd?: ReactNode;
+  /** Hands out the editor once it exists, for a caller that puts text in or reads the selection. */
+  onEditor?: (editor: Editor) => void;
 }
 
 function Tool({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: ReactNode }) {
@@ -47,7 +50,7 @@ export function focusRichText(container: ParentNode | null | undefined) {
 }
 
 /** Rich-text editor for the composer and the signature editor. */
-export function RichText({ initial, onChange, label, autoFocus, className = "", toolbarEnd }: Props) {
+export function RichText({ initial, onChange, label, autoFocus, className = "", toolbarEnd, onEditor }: Props) {
   const editor = useEditor({
     extensions,
     content: initial,
@@ -69,6 +72,9 @@ export function RichText({ initial, onChange, label, autoFocus, className = "", 
         link: editor.isActive("link"),
       },
   });
+  useEffect(() => {
+    if (editor) onEditor?.(editor);
+  }, [editor]);
   if (!editor || !active) return null;
   const chain = () => editor.chain().focus();
 

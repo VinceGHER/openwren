@@ -440,7 +440,7 @@ export function ReadingPane() {
           brings the pane's bottom padding itself: it cannot stick inside the pane's own. */}
       {!isDraft && (
         <div className="sticky bottom-0 -mx-7 mt-auto bg-card px-7 py-4">
-          <InlineReply key={`reply-${m.id}`} m={m} />
+          <InlineReply key={`reply-${m.id}`} m={m} warned={warnings.length > 0} />
         </div>
       )}
     </section>

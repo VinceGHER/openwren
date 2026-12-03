@@ -7,6 +7,9 @@ import { mod } from "../lib/keys";
 import { signatureHtml } from "../lib/signature";
 import { replyDraft, replyRecipients, useStore } from "../store";
 import type { Draft, MessageDetail } from "../types";
+import type { Editor } from "@tiptap/react";
+import { aiOn } from "../lib/ai";
+import { Assist, WriteButton } from "./ai/Assist";
 import { AttachButton, FileChip, SignatureSelect, useDraftSaving, useSignature } from "./composeParts";
 
 /** A reply to `m` saved earlier from this box or the composer, to carry on with. */
@@ -38,7 +41,7 @@ const closedBox = "flex w-full flex-none items-center gap-2 rounded-[14px] borde
  * when you click elsewhere. Bcc and sending later are in the full composer, which carries on
  * with the same draft.
  */
-export function InlineReply({ m }: { m: MessageDetail }) {
+export function InlineReply({ m, warned }: { m: MessageDetail; warned: boolean }) {
   // A new box after sending or discarding, so nothing of the old one is left.
   const [round, setRound] = useState(0);
   const [waiting, setWaiting] = useState(() => leaving.has(replyKey(m)));
@@ -62,11 +65,11 @@ export function InlineReply({ m }: { m: MessageDetail }) {
       </div>
     );
   }
-  return <ReplyBox key={round} m={m} since={round === 0 ? since : undefined} onDone={() => setRound((r) => r + 1)} />;
+  return <ReplyBox key={round} m={m} warned={warned} since={round === 0 ? since : undefined} onDone={() => setRound((r) => r + 1)} />;
 }
 
 /** `since`: the number of reply requests when the message was opened, if the box could only be shown later. */
-function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDone: () => void }) {
+function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: boolean; since?: number; onDone: () => void }) {
   const send = useStore((s) => s.send);
   const deleteDraft = useStore((s) => s.deleteDraft);
   const compose = useStore((s) => s.compose);
@@ -87,6 +90,10 @@ function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDo
   const [error, setError] = useState("");
   const html = useRef(start.html);
   const box = useRef<HTMLDivElement>(null);
+  // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
+  const assist = useStore((s) => aiOn(s.settings, "write"));
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [writing, setWriting] = useState(false);
 
   const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(start.accountId, true, start.signatureId);
   const snapshot = (): Draft => ({ ...start, ...recipients, html: html.current, attachments: files, signatureId: chosenId });
@@ -126,6 +133,8 @@ function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDo
   function leave(e: React.FocusEvent) {
     // A file dialog or another window taking the focus is not leaving the box.
     if (box.current?.contains(e.relatedTarget) || !document.hasFocus()) return;
+    // The text about to be sent to a model is shown in front; the draft it brings belongs in this box.
+    if (writing || useStore.getState().sendPreview) return;
     if (!busy && !html.current && files.length === 0 && draftId.current === undefined) setOpen("closed");
   }
 
@@ -219,8 +228,10 @@ function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDo
           ))}
         </div>
       )}
+      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} />}
       <RichText
         className="max-h-[40vh] min-h-28"
+        onEditor={setEditor}
         label={`Reply to ${m.fromName || m.fromAddress}`}
         initial={start.html}
         autoFocus={open === "asked"}
@@ -231,6 +242,7 @@ function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDo
         }}
         toolbarEnd={
           <>
+            {assist && <WriteButton on={writing} onClick={() => setWriting(!writing)} />}
             <AttachButton onClick={() => void attach()} />
             <SignatureSelect
               signatures={signatures}
