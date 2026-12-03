@@ -20,6 +20,12 @@ concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  SIGNPATH_ORGANIZATION_ID: 1d8f6b1b-0897-48a8-851a-a2bf4fa0d24b
+  SIGNPATH_PROJECT: openwren
+  # Always the test certificate. Releases are signed in release.yml.
+  SIGNPATH_POLICY: test-signing
+
 jobs:
   macos:
     name: macOS (Apple silicon)
@@ -51,18 +57,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  windows:
-    name: Windows (64-bit)
+  # Windows takes five jobs. The app and its installer are signed one after the
+  # other, because SignPath cannot open an installer to sign the app inside it:
+  # build the app, sign it, wrap it in the installer, sign the installer, check.
+  # The two signing jobs hold the SignPath token and run no build code: they only
+  # hand a file of this run to SignPath and store what comes back. The other three
+  # run third-party code (npm packages, Rust crates, the bundler) and get no secret.
+  windows-app:
+    name: Windows (64-bit), build the app
     runs-on: windows-latest
-    permissions:
-      contents: read
-      # SignPath reads this run's jobs and artifacts to check where a file came from.
-      actions: read
-    env:
-      SIGNPATH_ORGANIZATION_ID: 1d8f6b1b-0897-48a8-851a-a2bf4fa0d24b
-      SIGNPATH_PROJECT: openwren
-      # Always the test certificate. Releases are signed in release.yml.
-      SIGNPATH_POLICY: test-signing
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -87,14 +92,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The app and its installer are signed one after the other: SignPath cannot
-      # open an installer to sign the app inside it. So: build the app, sign it,
-      # wrap it in the installer, sign the installer.
       - run: pnpm tauri build --no-bundle -- --locked
 
       # SignPath only signs files that GitHub holds as an artifact of this run.
       - name: Upload the unsigned app
-        id: unsigned-app
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-windows-app
@@ -102,6 +104,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  windows-sign-app:
+    name: Windows (64-bit), sign the app
+    needs: windows-app
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      # SignPath reads this run's jobs and artifacts to check where a file came from.
+      actions: read
+    steps:
       - name: Sign the app
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
         with:
@@ -109,19 +120,48 @@ jobs:
           organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ env.SIGNPATH_PROJECT }}
           signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
-          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          github-artifact-id: ${{ needs.windows-app.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: signed-app
 
-      - name: Put the signed app back
-        run: Copy-Item signed-app/openwren.exe src-tauri/target/release/openwren.exe -Force
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-windows-app
+          path: signed-app/openwren.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-installer:
+    name: Windows (64-bit), build the installer
+    needs: windows-sign-app
+    runs-on: windows-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - run: pnpm install --frozen-lockfile
+
+      # The signed app goes where the bundler looks for the app it would have built.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: signed-windows-app
+          path: src-tauri/target/release/
 
       # --no-binary-patching: the bundler would otherwise rewrite the app and
       # break the signature it just received.
       - run: pnpm tauri bundle --bundles nsis --no-binary-patching
 
       - name: Upload the unsigned installer
-        id: unsigned-installer
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-windows-installer
@@ -129,6 +169,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  windows-sign-installer:
+    name: Windows (64-bit), sign the installer
+    needs: windows-installer
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      # SignPath reads this run's jobs and artifacts to check where a file came from.
+      actions: read
+    steps:
       - name: Sign the installer
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
         with:
@@ -136,9 +185,26 @@ jobs:
           organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ env.SIGNPATH_PROJECT }}
           signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
-          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          github-artifact-id: ${{ needs.windows-installer.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: signed-installer
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-windows-installer
+          path: signed-installer/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    name: Windows (64-bit)
+    needs: windows-sign-installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: signed-windows-installer
+          path: signed-installer/
 
       # Installs the result and looks at both files. A test certificate is not
       # trusted by Windows, so only "no signature" and "file changed after

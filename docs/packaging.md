@@ -79,6 +79,8 @@ gh variable set R2_BUCKET --body <bucket-name>
 
 The Windows app and its installer are signed by [SignPath](https://signpath.io), which holds the certificate. SignPath cannot open an installer to sign the app inside it, so the Windows build signs in two requests: it builds the app, has it signed, wraps it in the installer (`tauri bundle --no-binary-patching`, so the bundler does not rewrite the signed app), and has the installer signed.
 
+Each request runs in a job of its own that holds `SIGNPATH_API_TOKEN` and runs no build code: it hands a file of the run to SignPath and stores what comes back. The jobs that build the app and the installer run third-party code (npm packages, Rust crates, the bundler) and get no secret, so a compromised dependency cannot read the token.
+
 In SignPath, project `openwren`:
 
 1. The trusted build system "GitHub.com" is linked to the project, and the [SignPath GitHub App](https://github.com/apps/signpath) is installed on the repository. Without the app every request is refused.
