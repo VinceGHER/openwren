@@ -76,6 +76,10 @@ interface State {
   filters: SearchFilters;
   /** The open draft, or null when the composer is closed. */
   draft: Draft | null;
+  /** Put the cursor in the composer when it opens. Not when a draft is only selected in the list. */
+  composeFocus: boolean;
+  /** Discards the draft open in the composer, as its bin button does; set while the composer is open. */
+  discardOpenDraft: (() => Promise<void>) | null;
   /** Drafts saved on this computer, newest first. */
   drafts: StoredDraft[];
   dialog: "add-account" | "settings" | null;
@@ -113,6 +117,8 @@ interface State {
   prefetch: (id: number) => void;
   /** Open a message. `mode` extends the selection instead (Ctrl- or Shift-click). */
   selectMessage: (id: number, mode?: "single" | "toggle" | "range") => Promise<void>;
+  /** Leave the open message or draft, back to the list. A draft is saved as the composer closes. */
+  closeMessage: () => void;
   /** Move to the next (1) or previous (-1) message in the list. */
   step: (direction: 1 | -1) => void;
   setQuery: (query: string) => void;
@@ -140,6 +146,7 @@ interface State {
   /** Keep a draft on this computer. Returns its id. */
   saveDraft: (draft: Draft) => Promise<number>;
   deleteDraft: (id: number) => Promise<void>;
+  /** Show a draft in the composer, without putting the cursor in it. */
   openDraft: (id: number) => void;
   toggleFavorite: (folder: Folder) => Promise<void>;
   markFolderRead: (folder: Folder) => Promise<void>;
@@ -340,6 +347,8 @@ export const useStore = create<State>((set, get) => {
     query: "",
     filters: noFilters,
     draft: null,
+    composeFocus: true,
+    discardOpenDraft: null,
     drafts: [],
     dialog: null,
     editingAccount: null,
@@ -492,6 +501,11 @@ export const useStore = create<State>((set, get) => {
       }
     },
 
+    closeMessage: () => {
+      detailRequest++;
+      set({ messageId: null, selected: [], detail: null, detailError: null, thread: [], draft: null });
+    },
+
     step: (direction) => {
       const order = visible();
       const at = order.findIndex((m) => m.id === get().messageId);
@@ -604,7 +618,7 @@ export const useStore = create<State>((set, get) => {
         get().setDialog("add-account");
         return;
       }
-      set({ draft: { accountId, to: "", cc: "", bcc: "", subject: "", html: "", quote: "", inReplyTo: null, references: null, attachments: [], isReply: false, ...seed } });
+      set({ draft: { accountId, to: "", cc: "", bcc: "", subject: "", html: "", quote: "", inReplyTo: null, references: null, attachments: [], isReply: false, ...seed }, composeFocus: true });
     },
 
     openLink: (url) => {
@@ -690,7 +704,7 @@ export const useStore = create<State>((set, get) => {
 
     openDraft: (id) => {
       const draft = get().drafts.find((d) => d.id === id);
-      if (draft) set({ draft, messageId: null, selected: [], detail: null, detailError: null, thread: [] });
+      if (draft) set({ draft, composeFocus: false, messageId: null, selected: [], detail: null, detailError: null, thread: [] });
     },
 
     toggleFavorite: async (folder) => {

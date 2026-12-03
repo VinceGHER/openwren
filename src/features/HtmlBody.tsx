@@ -1,6 +1,6 @@
 import interFile from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
 import nunitoFile from "@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2?url";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui";
 import { fontChoice, fontStack } from "../lib/font";
 import { useStore } from "../store";
@@ -15,6 +15,39 @@ export function imageSenders(setting: string | undefined): string[] {
   }
 }
 
+/** The message's document, while the reading pane around it has the keyboard. */
+export function messageInFocus(): Document | null {
+  return document.activeElement?.querySelector<HTMLIFrameElement>("iframe[data-mail-frame]")?.contentDocument ?? null;
+}
+
+/**
+ * Select all (`a`) and copy (`c`) for the message. Its frame never has the keyboard (see
+ * `HtmlBody`), so the window does these for it. Returns whether the key was used.
+ */
+export function messageKey(key: string): boolean {
+  const mail = messageInFocus();
+  const picked = mail?.getSelection();
+  if (!mail || !picked) return false;
+  if (key === "a") return picked.selectAllChildren(mail.body), true;
+  // Text selected outside the message is copied by the window as usual.
+  if (key !== "c" || picked.isCollapsed || !document.getSelection()?.isCollapsed) return false;
+  // A copy by the window, filled with the message's selection, formatting included.
+  const box = document.createElement("div");
+  box.append(picked.getRangeAt(0).cloneContents());
+  let copied = false;
+  const fill = (e: ClipboardEvent) => {
+    e.clipboardData?.setData("text/plain", picked.toString());
+    e.clipboardData?.setData("text/html", box.innerHTML);
+    e.preventDefault();
+    copied = true;
+  };
+  document.addEventListener("copy", fill);
+  document.execCommand("copy");
+  document.removeEventListener("copy", fill);
+  if (!copied) void navigator.clipboard.writeText(picked.toString()).catch(() => {});
+  return true;
+}
+
 /**
  * Mail HTML in a locked-down frame.
  *
@@ -23,6 +56,12 @@ export function imageSenders(setting: string | undefined): string[] {
  * remote images load only after the reader asks for them, and only over
  * HTTPS. The app's own policy (tauri.conf.json) must allow `img-src https:`
  * for that; the frame's stricter policy is what keeps them blocked by default.
+ *
+ * The frame never keeps the keyboard. Keys pressed in it would not reach the window's
+ * shortcuts, and in WebKit no listener can be added to a frame that runs no scripts. So when
+ * a click puts the keyboard in the frame, the reading pane around it takes it instead: the
+ * shortcuts work, and the arrow keys still scroll the message. The window hears of it by
+ * losing the keyboard itself, which needs nothing from inside the frame.
  */
 /** `confirmed` says the account's mail server confirmed `sender`; only then does "always show images" apply. */
 export function HtmlBody({ html, note, sender, confirmed }: { html: string; note?: string; sender: string; confirmed: boolean }) {
@@ -43,6 +82,16 @@ export function HtmlBody({ html, note, sender, confirmed }: { html: string; note
   const setAlways = (on: boolean) => void setSetting("image_senders", JSON.stringify(on ? [...trusted, address] : trusted.filter((a) => a !== address)));
   const [height, setHeight] = useState(120);
   const hasRemoteImages = /<img[^>]+src=["']?https:/i.test(html);
+
+  useEffect(() => {
+    // The frame becomes the focused element just after the window loses the keyboard.
+    const handBack = () =>
+      setTimeout(() => {
+        if (document.activeElement === frame.current) frame.current?.closest<HTMLElement>("[tabindex]")?.focus({ preventScroll: true });
+      });
+    window.addEventListener("blur", handBack);
+    return () => window.removeEventListener("blur", handBack);
+  }, []);
 
   // The frame runs no scripts, and in WebKit that also silences click handlers added
   // from outside. So every link is pointed at a blank page of the app itself, with
@@ -151,6 +200,7 @@ export function HtmlBody({ html, note, sender, confirmed }: { html: string; note
         key={shown}
         ref={frame}
         title="Message"
+        data-mail-frame=""
         sandbox="allow-same-origin"
         srcDoc={doc}
         onLoad={onLoad}

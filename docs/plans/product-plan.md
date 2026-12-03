@@ -248,7 +248,7 @@ The static mockup in [design/mockup.html](design/mockup.html) is the reference f
 
 - There is no ribbon and no Home / View / Help tabs. "New mail" sits at the top of the folder pane; actions on a message sit in a row at the top of the reading pane, and also appear on hover and in the right-click menu in the list. View options live in Settings → Layout.
 - When several messages are selected, the reading pane shows the count and the same action row.
-- Minimum window size 900 × 600. Below 1100 px wide the folder pane collapses to a toggle.
+- Minimum window size 480 × 600. Below 900 px wide the folder pane collapses to a toggle; below 640 px the list and the open message take turns.
 - The list and the reading pane are white rounded cards on a light grey canvas.
 
 ### 6.2 Design tokens

@@ -1,4 +1,4 @@
-import { IconAlertTriangle, IconFlag, IconPaperclip, IconPin, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconFlag, IconMenu2, IconPaperclip, IconPin, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Avatar, CategoryDot, ContextMenu, IconButton, Marked } from "../components/ui";
 import { groupLabel, shortTime } from "../lib/dates";
@@ -102,17 +102,56 @@ function Row({ m, now, query, onMenu }: { m: MessageSummary; now: Date; query: s
   );
 }
 
-/** A draft kept on this computer. Clicking it opens the composer again. */
-function DraftRow({ d, now }: { d: StoredDraft; now: Date }) {
+/**
+ * A draft kept on this computer. Clicking it shows it in the composer; the row keeps the
+ * keyboard, so the keys work as for mail: Delete discards it and selects the next draft,
+ * the arrows move between drafts, and Enter on the open draft (or clicking into the text) edits it.
+ * `prev` and `next` are the neighbouring drafts in the list.
+ */
+function DraftRow({ d, now, prev, next }: { d: StoredDraft; now: Date; prev?: number; next?: number }) {
   const open = useStore((s) => s.draft?.id === d.id);
   const { openDraft, deleteDraft } = useStore.getState();
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    row.current?.focus({ preventScroll: true });
+    row.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+
+  /** Delete this draft, then select a neighbour, unless something else was opened meanwhile. */
+  async function remove() {
+    const neighbour = next ?? prev;
+    const { folderId, discardOpenDraft } = useStore.getState();
+    // The open draft is discarded by the composer, which knows about unsaved typing.
+    await (open && discardOpenDraft ? discardOpenDraft() : deleteDraft(d.id));
+    const s = useStore.getState();
+    if (neighbour !== undefined && !s.draft && s.messageId === null && s.folderId === folderId) s.openDraft(neighbour);
+  }
+
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "Enter") {
+      // On the open draft, put the cursor in the composer's text.
+      if (open) document.querySelector<HTMLElement>('[aria-label="New message"] .ProseMirror')?.focus();
+      else openDraft(d.id);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const neighbour = e.key === "ArrowDown" ? next : prev;
+      if (neighbour !== undefined) openDraft(neighbour);
+    } else if (e.key === "Delete") {
+      void remove();
+    } else return;
+    // These keys are the list's: keep them from the window's mail shortcuts.
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
   return (
     <div
+      ref={row}
       role="option"
       aria-selected={open}
       tabIndex={0}
       onClick={() => openDraft(d.id)}
-      onKeyDown={(e) => e.key === "Enter" && openDraft(d.id)}
+      onKeyDown={onKeyDown}
       style={{ paddingTop: "var(--row-pad)", paddingBottom: "var(--row-pad)" }}
       className={`group relative flex cursor-default gap-3 border-b border-edge px-4 ${open ? "bg-sel" : "hover:bg-hover"}`}
     >
@@ -137,7 +176,11 @@ function DraftRow({ d, now }: { d: StoredDraft; now: Date }) {
   );
 }
 
-export function MessageList({ width }: { width: number }) {
+/**
+ * `covered`: the window shows one pane and a message is open. The list stays mounted
+ * behind it, so it keeps its scroll position and its shortcuts.
+ */
+export function MessageList({ width, covered = false, onShowFolders }: { width: number; covered?: boolean; onShowFolders?: () => void }) {
   const items = useStore((s) => s.items);
   const pinned = useStore((s) => s.pinned);
   const hasMore = useStore((s) => s.hasMore);
@@ -152,17 +195,23 @@ export function MessageList({ width }: { width: number }) {
   const only = useStore((s) => s.only);
   const setOnly = useStore((s) => s.setOnly);
   const search = useRef<HTMLInputElement>(null);
-  // Ctrl+K (or Ctrl+E, as in Outlook) jumps to search.
+  // Ctrl+K (or Ctrl+E, as in Outlook) jumps to search, back from the open message if it covers the list.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (mod(e) && ["k", "e"].includes(e.key.toLowerCase())) {
+        // Not behind a dialog: the search field is out of reach there.
+        const s = useStore.getState();
+        if (s.dialog || s.welcome || s.whatsNew || s.sourceOf !== null) return;
         e.preventDefault();
-        search.current?.focus();
+        if (!covered) return search.current?.focus();
+        useStore.getState().closeMessage();
+        // A hidden field cannot take the focus: wait until the list is shown again.
+        requestAnimationFrame(() => search.current?.focus());
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [covered]);
   const searchServer = useStore((s) => s.searchServer);
   const [menu, setMenu] = useState<{ x: number; y: number; m: MessageSummary } | null>(null);
   // Refreshed whenever the list changes, so "Today" stays right overnight.
@@ -186,9 +235,16 @@ export function MessageList({ width }: { width: number }) {
   const drafts = useMemo(() => (!query && folder?.role === "drafts" ? allDrafts.filter((d) => d.accountId === folder.accountId) : []), [allDrafts, folder, query]);
   const empty = items.length === 0 && pinned.length === 0 && drafts.length === 0;
   return (
-    <section className="flex flex-none flex-col overflow-hidden bg-card" style={{ width }} aria-label="Messages">
+    <section className={`flex flex-col overflow-hidden bg-card ${covered ? "invisible absolute inset-0" : "flex-none"}`} style={covered ? undefined : { width }} aria-label="Messages">
       <div className="flex-none border-b border-edge px-4 pt-3.5 pb-3">
-        <label className={`flex h-9 items-center gap-2 rounded-lg px-3 ${typed ? "bg-card ring-1 ring-line" : "bg-canvas focus-within:bg-card focus-within:ring-1 focus-within:ring-line"}`}>
+        <div className="flex items-center gap-1.5">
+        {/* In a narrow window the folder pane is tucked away; this brings it back. */}
+        {onShowFolders && (
+          <IconButton label="Folders" className="-ml-1.5 flex-none" onClick={onShowFolders}>
+            <IconMenu2 size={19} />
+          </IconButton>
+        )}
+        <label className={`flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-3 ${typed ? "bg-card ring-1 ring-line" : "bg-canvas focus-within:bg-card focus-within:ring-1 focus-within:ring-line"}`}>
           <IconSearch size={16} className="flex-none text-ink3" />
           <input
             ref={search}
@@ -208,6 +264,7 @@ export function MessageList({ width }: { width: number }) {
             <span className="flex-none text-[11px] text-ink3">{MOD} K</span>
           )}
         </label>
+        </div>
         {query ? (
           <>
             <SearchChips />
@@ -245,8 +302,8 @@ export function MessageList({ width }: { width: number }) {
         {drafts.length > 0 && (
           <div>
             <div className="border-b border-edge px-4 pt-3 pb-2 text-xs text-ink3">Written here</div>
-            {drafts.map((d) => (
-              <DraftRow key={d.id} d={d} now={now} />
+            {drafts.map((d, i) => (
+              <DraftRow key={d.id} d={d} now={now} prev={drafts[i - 1]?.id} next={drafts[i + 1]?.id} />
             ))}
           </div>
         )}

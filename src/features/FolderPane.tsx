@@ -16,7 +16,7 @@ import {
   IconStar,
   IconTrash,
 } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import logo from "../../src-tauri/icons/128x128.png";
 import { Button, ContextMenu } from "../components/ui";
 import { ALL_INBOXES, allInboxes, useStore } from "../store";
@@ -34,9 +34,13 @@ const icons: Record<FolderRole, typeof IconInbox> = {
 };
 
 /** One folder. `label` replaces its name where that alone would be unclear (the pinned ones at the top). */
+/** Called when something in the pane was chosen, so a pane shown as a drawer can close. */
+const Chosen = createContext<() => void>(() => {});
+
 function FolderRow({ folder, label, pinned }: { folder: Folder; label?: string; pinned?: boolean }) {
   const selected = useStore((s) => s.folderId === folder.id && !s.query.trim());
   const selectFolder = useStore((s) => s.selectFolder);
+  const chosen = useContext(Chosen);
   const moveMessages = useStore((s) => s.moveMessages);
   const toggleFavorite = useStore((s) => s.toggleFavorite);
   const markFolderRead = useStore((s) => s.markFolderRead);
@@ -52,7 +56,7 @@ function FolderRow({ folder, label, pinned }: { folder: Folder; label?: string; 
     <>
       <button
         type="button"
-        onClick={() => selectFolder(folder.id)}
+        onClick={() => (selectFolder(folder.id), chosen())}
         aria-current={selected}
         title={label ?? folder.name}
         onContextMenu={(e) => {
@@ -142,11 +146,12 @@ export function statusText(p: Progress | undefined): string {
 function UpdateNotice() {
   const update = useStore((s) => s.update);
   const setDialog = useStore((s) => s.setDialog);
+  const chosen = useContext(Chosen);
   if (!update) return null;
   return (
     <button
       type="button"
-      onClick={() => setDialog("settings", "about")}
+      onClick={() => (setDialog("settings", "about"), chosen())}
       title={`OpenWren ${update.version} is available`}
       className="mt-1 flex w-full flex-none items-center gap-2 rounded-lg bg-brand/10 px-2.5 py-2 text-left text-xs font-medium text-brand hover:bg-brand/15"
     >
@@ -258,7 +263,7 @@ function RefreshButton() {
   );
 }
 
-export function FolderPane({ width }: { width: number }) {
+export function FolderPane({ width, onChoose = () => {} }: { width: number; onChoose?: () => void }) {
   const compose = useStore((s) => s.compose);
   const accounts = useStore((s) => s.accounts);
   const folders = useStore((s) => s.folders);
@@ -267,16 +272,17 @@ export function FolderPane({ width }: { width: number }) {
   // With several accounts, a folder name alone does not say whose it is.
   const owner = (f: Folder) => (accounts.length > 1 ? `${f.name} · ${accounts.find((a) => a.id === f.accountId)?.address ?? ""}` : undefined);
   return (
+    <Chosen.Provider value={onChoose}>
     <nav className="flex flex-none flex-col bg-card px-2.5 pt-3.5 pb-2" style={{ width }} aria-label="Folders">
       <div className="mb-3 flex flex-none items-center gap-2 pr-0.5 pl-2">
         <img src={logo} alt="" className="size-[22px]" />
         <span className="truncate text-[17px] text-ink">OpenWren</span>
         <RefreshButton />
-        <button type="button" aria-label="Settings" title="Settings" onClick={() => setDialog("settings")} className="rounded-lg p-1.5 text-ink3 hover:bg-hover hover:text-ink">
+        <button type="button" aria-label="Settings" title="Settings" onClick={() => (setDialog("settings"), onChoose())} className="rounded-lg p-1.5 text-ink3 hover:bg-hover hover:text-ink">
           <IconSettings size={18} stroke={1.6} />
         </button>
       </div>
-      <button type="button" onClick={() => compose()} className="mb-3 flex h-10 w-full flex-none items-center justify-center gap-2 rounded-[10px] bg-soft text-brand hover:brightness-[0.97]">
+      <button type="button" onClick={() => (compose(), onChoose())} className="mb-3 flex h-10 w-full flex-none items-center justify-center gap-2 rounded-[10px] bg-soft text-brand hover:brightness-[0.97]">
         <IconPencil size={18} stroke={1.6} />
         New mail
       </button>
@@ -290,7 +296,7 @@ export function FolderPane({ width }: { width: number }) {
         <AccountFolders key={a.id} address={a.address} folders={folders.filter((f) => f.accountId === a.id)} />
       ))}
       {accounts.length === 0 && (
-        <button type="button" onClick={() => setDialog("add-account")} className="mt-2 flex items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-brand hover:bg-hover">
+        <button type="button" onClick={() => (setDialog("add-account"), onChoose())} className="mt-2 flex items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-brand hover:bg-hover">
           <IconPlus size={18} stroke={1.6} />
           Add account
         </button>
@@ -299,5 +305,6 @@ export function FolderPane({ width }: { width: number }) {
       <UpdateNotice />
       <SyncStatus />
     </nav>
+    </Chosen.Provider>
   );
 }

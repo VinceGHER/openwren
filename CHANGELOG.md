@@ -4,9 +4,13 @@
 
 - An account can be changed in Settings, Accounts: the pencil beside it opens a form with its name, password, ports and outgoing server, and its mail, folders and place in the list stay. The address and the incoming server are the mailbox itself, so another one is still added as a new account; a Google or Microsoft account changes only its name.
 - An account that cannot sync now waits longer after each failure: 30 seconds, 2 minutes, 10 minutes, then an hour between attempts. "Check now" in Settings, "Try again" in the sync status and "Sync now" retry at once; saving a draft does not restart a failing account.
+- OpenWren works in a narrow window, such as half a laptop screen in a tiling window manager. Below 900 px the folder pane becomes a drawer behind a "Folders" button; below 640 px the list and the open message take turns, with a "Back" button. The smallest window width is 480 px instead of 900 px, so the window is no longer squeezed and clicks land where they should (#59).
 - Outlook accounts can be added: choose Outlook in "Add account" and sign in with Microsoft in your browser. This is for Outlook.com, Hotmail, Live and Microsoft 365 addresses, which accept no password for mail. Work and school accounts may need their administrator's approval first.
 - Typing a Microsoft address on the IMAP tab points to the Outlook sign-in.
 - An account whose saved browser sign-in was cancelled now says so, and asks you to remove and add it again.
+- Keyboard shortcuts keep working after a click into a message. Before, they stopped until you clicked somewhere else.
+- On Linux, attaching and saving files opens the desktop's own file picker (through the XDG desktop portal), so a file manager chosen for file dialogs is used. OpenWren used to always show GTK's built-in picker.
+- If Linux has no file dialog to offer (no desktop portal with a file chooser, and no zenity), attaching and saving files say so and name what to install, instead of doing nothing.
 
 ## 0.1.12
 

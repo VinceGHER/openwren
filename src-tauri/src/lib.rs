@@ -6,6 +6,7 @@ pub mod drafts;
 pub mod error;
 pub mod imap;
 pub mod model;
+pub mod network;
 pub mod oauth;
 pub mod parse;
 pub mod rules;
@@ -102,6 +103,8 @@ const HEADER_INFO_PER_ROUND: u32 = 4000;
 const RETRY_DELAYS: [Duration; 4] = [Duration::from_secs(30), Duration::from_secs(2 * 60), Duration::from_secs(10 * 60), Duration::from_secs(60 * 60)];
 const IDLE_FOR: Duration = Duration::from_secs(20 * 60);
 const POLL_EVERY: Duration = Duration::from_secs(120);
+/// How long after a network change failing to connect is expected, and not shown.
+const NETWORK_SETTLING: Duration = Duration::from_secs(30);
 
 pub struct AppState {
     db: Db,
@@ -304,7 +307,8 @@ async fn wait_for_news(mut session: Session, wake: &Notify) -> Result<Session> {
     handle.init().await?;
     {
         let (wait, stop) = handle.wait_with_timeout(IDLE_FOR);
-        tokio::select! { result = wait => { result?; }, _ = wake.notified() => {} }
+        // Silence is normal in IDLE; a network change still ends the wait (network.rs).
+        tokio::select! { result = network::idling(wait) => { result?; }, _ = wake.notified() => {} }
         drop(stop);
     }
     Ok(handle.done().await?)
@@ -365,11 +369,25 @@ fn spawn_account(app: AppHandle, account_id: i64) {
             if !db::account_exists(&db::lock(&app.state::<AppState>().db), account_id).unwrap_or(false) {
                 return; // the account was removed
             }
+            let opened = network::generation();
             if let Err(e) = sync_loop(&app, account_id, &wake, &mut failures).await {
+                // The network changed under this connection: connect again at once.
+                if network::generation() != opened {
+                    failures = 0;
+                    continue;
+                }
                 failures += 1;
-                let _ = app.emit("sync-progress", Progress { account_id, phase: "error".into(), done: 0, total: 0, message: e.0 });
+                // Right after a change the network may not be back yet. That is no news to show.
+                if !network::changed_within(NETWORK_SETTLING) {
+                    let _ = app.emit("sync-progress", Progress { account_id, phase: "error".into(), done: 0, total: 0, message: e.0 });
+                }
                 // Queued work wakes `wake`, not `retry`, so a saved draft does not shorten the wait.
-                tokio::select! { _ = tokio::time::sleep(retry_delay(failures)) => {}, _ = retry.notified() => failures = 0 }
+                // A network change does: the failures before it say nothing about the new one.
+                tokio::select! {
+                    _ = tokio::time::sleep(retry_delay(failures)) => {}
+                    _ = retry.notified() => failures = 0,
+                    _ = network::next_change() => failures = 0,
+                }
             }
         }
     });
@@ -1403,13 +1421,48 @@ async fn fetch_raw(state: &AppState, id: i64) -> Result<Vec<u8>> {
     raw.ok_or(Error("This message is no longer on the server.".into()))
 }
 
+/// On Linux the file dialogs go through the XDG desktop portal, with zenity as the dialog
+/// library's fallback. With neither, a dialog would silently not open: say what is missing.
+fn check_file_dialog() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if !portal_file_chooser() && !zenity_installed() {
+        return Err(Error(
+            "No file dialog is available. Install xdg-desktop-portal and a portal for your desktop, such as xdg-desktop-portal-gtk, then try again.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the desktop portal offers a file chooser. Asking starts the portal if it is not running.
+#[cfg(target_os = "linux")]
+fn portal_file_chooser() -> bool {
+    let Ok(bus) = zbus::blocking::Connection::session() else { return false };
+    bus.call_method(
+        Some("org.freedesktop.portal.Desktop"),
+        "/org/freedesktop/portal/desktop",
+        Some("org.freedesktop.DBus.Properties"),
+        "Get",
+        &("org.freedesktop.portal.FileChooser", "version"),
+    )
+    .is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn zenity_installed() -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("zenity").is_file()))
+}
+
 /// Ask the user where to save a file. The dialog is shown by the engine, so the
 /// interface can never name a path on its own.
 async fn ask_save_path(app: &AppHandle, suggested: &str) -> Result<Option<std::path::PathBuf>> {
     use tauri_plugin_dialog::DialogExt;
     let name = std::path::Path::new(suggested).file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
     let app = app.clone();
-    let chosen = tokio::task::spawn_blocking(move || app.dialog().file().set_file_name(name).blocking_save_file()).await?;
+    let chosen = tokio::task::spawn_blocking(move || -> Result<_> {
+        check_file_dialog()?;
+        Ok(app.dialog().file().set_file_name(name).blocking_save_file())
+    })
+    .await??;
     Ok(chosen.and_then(|path| path.into_path().ok()))
 }
 
@@ -1431,7 +1484,12 @@ fn open_picked_file(app: AppHandle, state: State<'_, AppState>, path: String) ->
 #[tauri::command]
 async fn pick_attachments(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<String>> {
     use tauri_plugin_dialog::DialogExt;
-    let picked = tokio::task::spawn_blocking(move || app.dialog().file().blocking_pick_files()).await?.unwrap_or_default();
+    let picked = tokio::task::spawn_blocking(move || -> Result<_> {
+        check_file_dialog()?;
+        Ok(app.dialog().file().blocking_pick_files())
+    })
+    .await??
+    .unwrap_or_default();
     let paths: Vec<String> = picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
     let conn = db::lock(&state.db);
     for path in &paths {
@@ -1947,6 +2005,14 @@ pub fn run() {
                 show_window(app.handle());
             }
             tauri::async_runtime::spawn(outbox_worker(app.handle().clone()));
+            // After sleep or a network change, connections opened before fail and are made again.
+            network::watch();
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(network::settle(move || {
+                let handle = handle.clone();
+                // The spare connections would fail on their next use; open fresh ones then.
+                tauri::async_runtime::spawn(async move { handle.state::<AppState>().interactive.lock().await.clear() });
+            }));
             for account in accounts {
                 spawn_account(app.handle().clone(), account.id);
             }

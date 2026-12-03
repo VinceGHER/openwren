@@ -251,7 +251,7 @@ function Unsubscribe({ sender, kind, to }: { sender: string; kind: "one-click" |
         </>
       ) : (
         <>
-          This is a mailing.
+          This message is from a mailing list.
           <Button className="ml-auto h-7" onClick={() => setAsking(true)}>
             Unsubscribe
           </Button>
@@ -373,7 +373,8 @@ export function ReadingPane() {
       .catch((e) => showToast(errorText(e)));
 
   return (
-    <section className={`${shell} flex flex-col px-7 pt-3 pb-5`} aria-label="Reading pane">
+    // Focusable, to take the keyboard from the message frame (see HtmlBody).
+    <section className={`${shell} flex flex-col px-7 pt-3 pb-5 outline-none`} aria-label="Reading pane" tabIndex={-1}>
       {/* The three everyday actions on the left; filing on the right; everything else under "More". */}
       <div className="mb-2.5 -ml-1.5 flex flex-none items-center gap-0.5 text-ink2" role="toolbar" aria-label="Message actions">
         <IconButton label="Archive" onClick={() => void moveMessages([m.id], { role: "archive" })}>
@@ -475,16 +476,8 @@ export function ReadingPane() {
       {warnings.length > 0 && <Warning key={`warning-${m.id}`} id={m.id} reasons={warnings} />}
       {m.unsubscribe && !isDraft && <Unsubscribe key={`unsubscribe-${m.id}`} sender={m.fromName} kind={m.unsubscribe} to={m.unsubscribeTo ?? "the sender"} />}
 
-      {m.html ? (
-        <HtmlBody key={`body-${m.id}`} sender={m.fromAddress} confirmed={senderConfirmed(m.auth, authServer)} html={cleaned?.html ?? m.html} note={trackerNote(cleaned?.pixels ?? 0, cleaned?.links ?? 0)} />
-      ) : (
-        <div className="selectable leading-relaxed whitespace-pre-wrap">
-          <PlainText text={m.plain} query={query} />
-        </div>
-      )}
-
       {m.attachments.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mb-4 flex flex-wrap gap-2">
           {m.attachments.map((a, i) => (
             // Clicking the name opens the file; the arrow offers to save it.
             <div key={`${a.name}-${i}`} className="inline-flex items-center rounded-[10px] border border-edge text-ink2">
@@ -502,6 +495,14 @@ export function ReadingPane() {
               />
             </div>
           ))}
+        </div>
+      )}
+
+      {m.html ? (
+        <HtmlBody key={`body-${m.id}`} sender={m.fromAddress} confirmed={senderConfirmed(m.auth, authServer)} html={cleaned?.html ?? m.html} note={trackerNote(cleaned?.pixels ?? 0, cleaned?.links ?? 0)} />
+      ) : (
+        <div className="selectable leading-relaxed whitespace-pre-wrap">
+          <PlainText text={m.plain} query={query} />
         </div>
       )}
 

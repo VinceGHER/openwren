@@ -32,7 +32,10 @@ keyring = { version = "3.6.3", features = ["async-secret-service", "tokio", "cry
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 tauri-plugin-opener = "2.5.5"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "rustls", "ring", "webpki-roots"] }
-tauri-plugin-dialog = "2.7.3"
+# File dialogs go through the XDG desktop portal on Linux, so the file picker the
+# user chose for their desktop opens (GNOME, KDE, or any other portal backend).
+# The default "gtk3" feature always draws GTK's own picker inside the app.
+tauri-plugin-dialog = { version = "2.7.3", default-features = false, features = ["xdg-portal"] }
 sha2 = "0.10.9"
 base64 = "0.23.1"
 getrandom = "0.3.4"
@@ -43,10 +46,21 @@ tauri-plugin-single-instance = "2.4.5"
 tauri-plugin-updater = "2"
 
 # Start at login. Linux writes its own autostart entry (src/autostart.rs).
+# Told about sleep and network changes (network.rs). Already part of the Linux build through GTK.
+# zbus asks the desktop portal whether it offers a file chooser (check_file_dialog in lib.rs).
+# Already part of the Linux build through Tauri's plugins.
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.18"
+zbus = "5"
+
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-plugin-autostart = "2"
 
 [dev-dependencies]
+# Paused clocks for the tests of connection time limits.
+tokio = { version = "1.53.3", features = ["test-util"] }
+# A certificate for the test TLS server.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 # For the test that checks published updates against the update key.
 minisign-verify = "0.2"
 

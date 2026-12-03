@@ -15,7 +15,7 @@
         "title": "OpenWren",
         "width": 1200,
         "height": 760,
-        "minWidth": 900,
+        "minWidth": 480,
         "minHeight": 600,
         "visible": false,
         "dragDropEnabled": false
