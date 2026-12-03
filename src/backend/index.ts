@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Account,
+  AccountUpdate,
   Contact,
   Flags,
   Folder,
@@ -55,6 +56,10 @@ export interface Backend {
 
   listAccounts(): Promise<Account[]>;
   addAccount(account: NewAccount): Promise<Account>;
+  /** Change an account's name, password, ports or outgoing server. Its address and mail stay. */
+  updateAccount(id: number, account: AccountUpdate): Promise<Account>;
+  /** Try one account again now, after a failed sync. */
+  retryAccount(id: number): Promise<void>;
   /** Opens the system browser to sign in with Google or Microsoft, then adds the account. */
   oauthSignIn(provider: Provider, address: string, displayName: string): Promise<Account>;
   /** The providers whose browser sign-in works now: a client ID is built in or entered in Settings. */
@@ -166,6 +171,8 @@ const tauriBackend: Backend = {
 
   listAccounts: () => invoke("list_accounts"),
   addAccount: (account) => invoke("add_account", { account }),
+  updateAccount: (id, account) => invoke("update_account", { id, account }),
+  retryAccount: (id) => invoke("retry_account", { id }),
   oauthSignIn: (provider, address, displayName) => invoke("oauth_sign_in", { provider, address, displayName }),
   signInProviders: () => invoke("sign_in_providers"),
   removeAccount: (id) => invoke("remove_account", { id }),

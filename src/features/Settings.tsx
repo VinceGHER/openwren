@@ -1,4 +1,4 @@
-import { IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconAlertCircle, IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPencil, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import logo from "../../src-tauri/icons/128x128.png";
 import { backend, errorText } from "../backend";
@@ -56,12 +56,14 @@ function Accounts() {
   const accounts = useStore((s) => s.accounts);
   const progress = useStore((s) => s.progress);
   const settings = useStore((s) => s.settings);
-  const { setSetting, setDialog, refresh } = useStore.getState();
+  const { setSetting, setDialog, editAccount, refresh, retryAccount } = useStore.getState();
   const [confirm, setConfirm] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   // A large mailbox takes a while to delete: say so instead of looking stuck.
   const [removing, setRemoving] = useState<number | null>(null);
+
+  const failing = (id: number) => progress[id]?.phase === "error";
 
   async function remove(id: number) {
     setError("");
@@ -147,9 +149,13 @@ function Accounts() {
           )}
           <div className={`min-w-0 flex-1 ${accounts.length > 1 ? "" : "pl-1.5"}`}>
             <div className="selectable truncate">{a.address}</div>
-            <div className="truncate text-xs text-ink2">
-              {a.kind === "gmail" ? "Google" : a.kind === "outlook" ? "Outlook" : "IMAP"}
-              {progress[a.id] && ` · ${statusText(progress[a.id])}`}
+            {/* A failing account says what to fix, so its line wraps instead of being cut off. */}
+            <div className={`flex gap-1 text-xs ${failing(a.id) ? "items-start text-danger" : "items-center text-ink2"}`}>
+              {failing(a.id) && <IconAlertCircle size={12} className="mt-0.5 flex-none" aria-hidden="true" />}
+              <span className={`min-w-0 ${failing(a.id) ? "" : "truncate"}`} title={progress[a.id] ? statusText(progress[a.id]) : undefined}>
+                {a.kind === "gmail" ? "Google" : a.kind === "outlook" ? "Outlook" : "IMAP"}
+                {progress[a.id] && ` · ${statusText(progress[a.id])}`}
+              </span>
             </div>
             <div className="truncate text-xs text-ink2" title="Senders are confirmed only by this server's checks. It is learned from nearly all of the account's mail, or known for Gmail.">
               {a.authServer ? `Sender checks by ${a.authServer}` : "Sender checks: still learning which server makes them"}
@@ -170,9 +176,19 @@ function Accounts() {
               </Button>
             </>
           ) : (
-            <IconButton label={`Remove ${a.address}`} onClick={() => setConfirm(a.id)}>
-              <IconTrash size={18} />
-            </IconButton>
+            <>
+              {failing(a.id) && (
+                <Button className="h-8 flex-none" onClick={() => void retryAccount(a.id)}>
+                  Check now
+                </Button>
+              )}
+              <IconButton label={`Change ${a.address}`} onClick={() => editAccount(a)}>
+                <IconPencil size={18} />
+              </IconButton>
+              <IconButton label={`Remove ${a.address}`} onClick={() => setConfirm(a.id)}>
+                <IconTrash size={18} />
+              </IconButton>
+            </>
           )}
         </div>
       ))}
@@ -182,7 +198,7 @@ function Accounts() {
       </Button>
       <p className="mt-2 text-xs text-ink3">
         {accounts.length > 1 && `Drag an account by its dots to change the order here and in the folder list. In "All inboxes", new mail is written from the first account. `}
-        Removing an account deletes its local copy and saved password. Nothing changes on the mail server.
+        The pencil beside an account changes its name, password and servers. Removing an account deletes its local copy and saved password. Nothing changes on the mail server.
       </p>
       <Problem text={error} />
 

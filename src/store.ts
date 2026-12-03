@@ -83,6 +83,8 @@ interface State {
   /** Drafts saved on this computer, newest first. */
   drafts: StoredDraft[];
   dialog: "add-account" | "settings" | null;
+  /** The account being changed in the edit form, shown over Settings. */
+  editingAccount: Account | null;
   /** True while the first-run welcome screens are showing. */
   welcome: boolean;
   /** The message whose source (headers and raw text) is being inspected, if any. */
@@ -156,6 +158,10 @@ interface State {
   /** Ask the sender of the open mailing to stop writing. */
   unsubscribe: () => Promise<void>;
   setDialog: (dialog: State["dialog"], page?: SettingsPage) => void;
+  /** Open the edit form on an account, or close it with null. */
+  editAccount: (account: Account | null) => void;
+  /** Ask one account to try again now, after a failed sync. */
+  retryAccount: (id: number) => Promise<void>;
   showSource: (id: number | null) => void;
   setWelcome: (on: boolean) => void;
   showToast: (text: string, action?: Toast["action"], sendsAt?: number) => void;
@@ -345,6 +351,7 @@ export const useStore = create<State>((set, get) => {
     discardOpenDraft: null,
     drafts: [],
     dialog: null,
+    editingAccount: null,
     sourceOf: null,
     welcome: false,
     settingsPage: "accounts",
@@ -799,6 +806,18 @@ export const useStore = create<State>((set, get) => {
     setWelcome: (welcome) => set({ welcome, dialog: null }),
 
     setDialog: (dialog, page) => set((s) => ({ dialog, settingsPage: page ?? s.settingsPage })),
+
+    editAccount: (editingAccount) => set({ editingAccount }),
+
+    retryAccount: async (id) => {
+      // Show that the attempt has started: a server that does not answer takes a while to say so.
+      set((s) => ({ progress: { ...s.progress, [id]: { accountId: id, phase: "folders", done: 0, total: 0, message: "" } } }));
+      try {
+        await backend.retryAccount(id);
+      } catch (e) {
+        get().showToast(errorText(e));
+      }
+    },
 
     showToast: (text, action, sendsAt) => {
       clearTimeout(toastTimer);

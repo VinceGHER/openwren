@@ -97,7 +97,10 @@ fn adopt_old_secret(user: &str) {
 const BODIES_PER_ROUND: u32 = 400;
 /// Sender checks re-read between two header syncs.
 const HEADER_INFO_PER_ROUND: u32 = 4000;
-const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Waits between attempts after syncs failed in a row; the last is repeated. A wrong password
+/// must not be tried thousands of times a day: mail servers count failed sign-ins. It never
+/// stops trying, so a computer that was offline gets its mail back without being asked.
+const RETRY_DELAYS: [Duration; 4] = [Duration::from_secs(30), Duration::from_secs(2 * 60), Duration::from_secs(10 * 60), Duration::from_secs(60 * 60)];
 const IDLE_FOR: Duration = Duration::from_secs(20 * 60);
 const POLL_EVERY: Duration = Duration::from_secs(120);
 /// How long after a network change failing to connect is expected, and not shown.
@@ -110,6 +113,9 @@ pub struct AppState {
     interactive: tokio::sync::Mutex<HashMap<i64, Session>>,
     /// Wakes an account's background task out of its idle wait.
     wakers: Mutex<HashMap<i64, Arc<Notify>>>,
+    /// Ends an account's wait after a failed sync: the user asked for another attempt, or
+    /// corrected the account. Queued work, such as a saved draft, does not.
+    retries: Mutex<HashMap<i64, Arc<Notify>>>,
     /// Wakes the outbox worker when something is queued.
     outbox_wake: Notify,
     /// True once the tray icon exists, so the window may hide there instead of quitting.
@@ -308,8 +314,9 @@ async fn wait_for_news(mut session: Session, wake: &Notify) -> Result<Session> {
     Ok(handle.done().await?)
 }
 
-/// One connection's worth of syncing. Returns only on error.
-async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify) -> Result<()> {
+/// One connection's worth of syncing. Returns only on error. A pass that reaches the end
+/// clears the count of failures, so the next one starts the waits again.
+async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify, failures: &mut u32) -> Result<()> {
     let state = app.state::<AppState>();
     let notifier = UiNotifier(app.clone());
     let mut session = connect_account(&state, account_id).await?;
@@ -327,6 +334,7 @@ async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify) -> Result<()
         let days: i64 = db::get_setting(&db::lock(&state.db), "body_days")?.and_then(|v| v.parse().ok()).unwrap_or(0);
         let not_older_than = if days > 0 { now() - days * 86_400 } else { 0 };
         let left = sync::sync_bodies(&state.db, &mut session, account_id, BODIES_PER_ROUND, not_older_than, &notifier).await?;
+        *failures = 0;
         if left > 0 || unread_headers > 0 {
             continue;
         }
@@ -335,26 +343,52 @@ async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify) -> Result<()
     }
 }
 
+/// How long to wait after that many failed syncs in a row.
+fn retry_delay(failures: u32) -> Duration {
+    RETRY_DELAYS[(failures.saturating_sub(1) as usize).min(RETRY_DELAYS.len() - 1)]
+}
+
+/// Have an account try again now, even while it waits after a failed sync.
+fn retry_now(state: &AppState, account_id: i64) {
+    // Asked of an account that is working, this is kept and shortens the wait after its
+    // next failure: one early attempt, which does no harm.
+    if let Some(retry) = state.retries.lock().unwrap().get(&account_id) {
+        retry.notify_one();
+    }
+    wake_account(state, account_id);
+}
+
 fn spawn_account(app: AppHandle, account_id: i64) {
     let wake = Arc::new(Notify::new());
+    let retry = Arc::new(Notify::new());
     app.state::<AppState>().wakers.lock().unwrap().insert(account_id, wake.clone());
+    app.state::<AppState>().retries.lock().unwrap().insert(account_id, retry.clone());
     tauri::async_runtime::spawn(async move {
+        let mut failures = 0u32;
         loop {
             if !db::account_exists(&db::lock(&app.state::<AppState>().db), account_id).unwrap_or(false) {
                 return; // the account was removed
             }
             let opened = network::generation();
-            if let Err(e) = sync_loop(&app, account_id, &wake).await {
+            if let Err(e) = sync_loop(&app, account_id, &wake, &mut failures).await {
                 // The network changed under this connection: connect again at once.
                 if network::generation() != opened {
+                    failures = 0;
                     continue;
                 }
+                failures += 1;
                 // Right after a change the network may not be back yet. That is no news to show.
                 if !network::changed_within(NETWORK_SETTLING) {
                     let _ = app.emit("sync-progress", Progress { account_id, phase: "error".into(), done: 0, total: 0, message: e.0 });
                 }
+                // Queued work wakes `wake`, not `retry`, so a saved draft does not shorten the wait.
+                // A network change does: the failures before it say nothing about the new one.
+                tokio::select! {
+                    _ = tokio::time::sleep(retry_delay(failures)) => {}
+                    _ = retry.notified() => failures = 0,
+                    _ = network::next_change() => failures = 0,
+                }
             }
-            tokio::select! { _ = tokio::time::sleep(RETRY_AFTER) => {}, _ = wake.notified() => {}, _ = network::next_change() => {} }
         }
     });
 }
@@ -887,7 +921,80 @@ async fn add_account(app: AppHandle, state: State<'_, AppState>, account: NewAcc
     let id = db::insert_account(&db::lock(&state.db), &address, account.display_name.trim(), kind, &settings)?;
     return_session(&state, id, session).await;
     spawn_account(app, id);
-    Ok(Account { id, address, display_name: account.display_name.trim().to_string(), kind: kind.into(), auth_server: None })
+    Ok(Account { id, address, display_name: account.display_name.trim().to_string(), kind: kind.into(), auth_server: None, oauth: false, imap: settings.imap, smtp: settings.smtp })
+}
+
+/// What an edit changes, worked out before anything is saved or asked of a server.
+#[derive(Debug)]
+struct AccountChange {
+    settings: AccountSettings,
+    /// The password that was typed; None keeps the saved one.
+    password: Option<String>,
+    /// True when the servers or a typed password must be tried before anything is saved.
+    verify: bool,
+}
+
+/// Work out what an edit changes. The address and the incoming server's name and login are
+/// the mailbox the local mail came from, so an edit keeps them: another one is another account.
+fn plan_account_change(saved: &AccountSettings, update: &AccountUpdate) -> Result<AccountChange> {
+    // A browser sign-in brings its own servers and token: only the name is ours to change.
+    if saved.provider().is_some() {
+        return Ok(AccountChange { settings: saved.clone(), password: None, verify: false });
+    }
+    let imap = update.imap.clone().ok_or(Error("Enter the incoming mail server.".into()))?;
+    let mailbox = |s: &ServerSettings| (s.host.trim().to_ascii_lowercase(), s.username.trim().to_ascii_lowercase());
+    if saved.imap.as_ref().map(mailbox) != Some(mailbox(&imap)) {
+        return Err(Error("The incoming server and its login cannot be changed. To use another, remove the account and add it again.".into()));
+    }
+    let settings = AccountSettings { imap: Some(imap), smtp: update.smtp.clone(), ..saved.clone() };
+    let password = (!update.password.is_empty()).then(|| update.password.clone());
+    Ok(AccountChange { verify: password.is_some() || settings != *saved, settings, password })
+}
+
+/// Change an account's name, password, ports or outgoing server, proving a changed sign-in
+/// first. Its address, mail, folders and place in the list stay.
+#[tauri::command]
+async fn update_account(app: AppHandle, state: State<'_, AppState>, id: i64, account: AccountUpdate) -> Result<Account> {
+    let (address, saved) = db::account_settings(&db::lock(&state.db), id)?;
+    let change = plan_account_change(&saved, &account)?;
+    // Only a changed sign-in asks the servers: a change of name alone never touches the keyring.
+    let mut session = None;
+    if change.verify {
+        let password = match &change.password {
+            Some(typed) => typed.clone(),
+            None => load_password(address.clone()).await?,
+        };
+        let imap = change.settings.imap.as_ref().ok_or(Error("This account has no IMAP server.".into()))?;
+        session = Some(imap::connect(imap, &password).await?);
+        if let Some(smtp) = &change.settings.smtp {
+            smtp::check(smtp, &smtp::Secret::Password(password)).await?;
+        }
+    }
+    {
+        // Removal waits for this lock too: a removed account's password must not come back.
+        let _saving = state.credentials.lock().await;
+        if !db::account_exists(&db::lock(&state.db), id)? {
+            return Err(Error("This account was removed.".into()));
+        }
+        if let Some(password) = change.password {
+            save_password(address, password).await?;
+        }
+        db::update_account(&db::lock(&state.db), id, account.display_name.trim(), change.settings.stored_kind(), &change.settings)?;
+    }
+    if let Some(session) = session {
+        // Connections opened earlier reach the same mailbox, so they stay. An account that was
+        // failing tries again now, with what was just proved.
+        return_session(&state, id, session).await;
+        retry_now(&state, id);
+    }
+    let _ = app.emit("mail-changed", id);
+    db::list_accounts(&db::lock(&state.db))?.into_iter().find(|a| a.id == id).ok_or(Error("This account was removed.".into()))
+}
+
+/// Try one account again now, after a failed sync.
+#[tauri::command]
+fn retry_account(state: State<'_, AppState>, id: i64) {
+    retry_now(&state, id);
 }
 
 /// Remove an account, its local mail and its saved password. Nothing changes on the server.
@@ -920,8 +1027,11 @@ async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
         state.tokens.lock().unwrap().remove(&id);
         forget_password(address).await;
     }
-    if let Some(wake) = state.wakers.lock().unwrap().remove(&id) {
-        wake.notify_one(); // its background task notices the account is gone and stops
+    // Its background task notices the account is gone and stops, even from a wait after a failure.
+    for wakes in [&state.wakers, &state.retries] {
+        if let Some(wake) = wakes.lock().unwrap().remove(&id) {
+            wake.notify_one();
+        }
     }
     let _ = app.emit("mail-changed", id);
     Ok(())
@@ -1138,6 +1248,10 @@ fn suggest_contacts(state: State<'_, AppState>, typed: String) -> Result<Vec<Con
 /// Wake every account's background task so it syncs now.
 #[tauri::command]
 fn sync_now(state: State<'_, AppState>) {
+    // A failing account tries at once instead of finishing its wait.
+    for retry in state.retries.lock().unwrap().values() {
+        retry.notify_one();
+    }
     for wake in state.wakers.lock().unwrap().values() {
         wake.notify_one();
     }
@@ -1237,7 +1351,7 @@ async fn oauth_sign_in(app: AppHandle, state: State<'_, AppState>, provider: Pro
     state.tokens.lock().unwrap().insert(id, (tokens.access_token, now() + tokens.expires_in));
     return_session(&state, id, session).await;
     spawn_account(app, id);
-    Ok(Account { id, address, display_name: display_name.trim().to_string(), kind: kind.into(), auth_server: None })
+    Ok(Account { id, address, display_name: display_name.trim().to_string(), kind: kind.into(), auth_server: None, oauth: true, imap: settings.imap, smtp: settings.smtp })
 }
 
 // ---------- settings, rules, files ----------
@@ -1625,8 +1739,9 @@ async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: i64, in
 
 #[cfg(test)]
 mod tests {
-    use super::{is_public, parse_desktop_font, unsubscribe_mail, web_link, OPENABLE};
-    use crate::model::{AccountSettings, Provider, Security, ServerSettings};
+    use super::{is_public, parse_desktop_font, plan_account_change, retry_delay, unsubscribe_mail, web_link, OPENABLE};
+    use crate::model::{AccountSettings, AccountUpdate, Provider, Security, ServerSettings};
+    use std::time::Duration;
 
     #[test]
     fn signing_in_to_another_microsoft_account_is_noticed() {
@@ -1678,6 +1793,77 @@ mod tests {
             assert!(!OPENABLE.contains(&no), "{no}");
         }
         assert!(OPENABLE.contains(&"pdf") && OPENABLE.contains(&"docx") && OPENABLE.contains(&"png"));
+    }
+
+    /// An account as the database holds it, for the tests that plan an edit.
+    fn saved_account() -> AccountSettings {
+        let server = |host: &str, port: u16| ServerSettings { host: host.into(), port, security: Security::Tls, username: "ann@example.test".into() };
+        AccountSettings { imap: Some(server("imap.example.test", 993)), smtp: Some(server("smtp.example.test", 465)), ..Default::default() }
+    }
+
+    /// A password the user typed. Any value will do: nothing here reaches a server.
+    const TYPED: &str = "not-the-saved-one";
+
+    /// The form sends an account back as it was given it, with the parts the user changed.
+    fn unchanged() -> AccountUpdate {
+        let saved = saved_account();
+        AccountUpdate { display_name: "Ann".into(), password: String::new(), imap: saved.imap, smtp: saved.smtp }
+    }
+
+    #[test]
+    fn a_new_name_alone_is_saved_without_asking_the_servers() {
+        let change = plan_account_change(&saved_account(), &AccountUpdate { display_name: "Ann B".into(), ..unchanged() }).unwrap();
+        assert!(!change.verify, "nothing that affects the sign-in changed");
+        assert!(change.password.is_none(), "the saved password is kept when none was typed");
+        assert_eq!(change.settings, saved_account());
+    }
+
+    #[test]
+    fn a_new_password_port_or_outgoing_server_is_tried_before_it_is_saved() {
+        let saved = saved_account();
+        let typed = AccountUpdate { password: TYPED.into(), ..unchanged() };
+        let change = plan_account_change(&saved, &typed).unwrap();
+        assert!(change.verify && change.password.as_deref() == Some(TYPED));
+        let other_port = AccountUpdate { imap: Some(ServerSettings { port: 143, security: Security::Starttls, ..saved.imap.clone().unwrap() }), ..unchanged() };
+        let change = plan_account_change(&saved, &other_port).unwrap();
+        assert!(change.verify && change.settings.imap.unwrap().port == 143);
+        let other_smtp = AccountUpdate { smtp: Some(ServerSettings { host: "mail.example.test".into(), ..saved.smtp.clone().unwrap() }), ..unchanged() };
+        assert!(plan_account_change(&saved, &other_smtp).unwrap().verify);
+        // An account can stop sending: no outgoing server is a change too.
+        assert!(plan_account_change(&saved, &AccountUpdate { smtp: None, ..unchanged() }).unwrap().verify);
+    }
+
+    #[test]
+    fn an_edit_keeps_the_mailbox() {
+        let saved = saved_account();
+        // The mail kept here came from this server and login: another is another account.
+        let moved = AccountUpdate { imap: Some(ServerSettings { host: "imap.elsewhere.test".into(), ..saved.imap.clone().unwrap() }), ..unchanged() };
+        assert!(plan_account_change(&saved, &moved).is_err());
+        let other_login = AccountUpdate { imap: Some(ServerSettings { username: "bob".into(), ..saved.imap.clone().unwrap() }), ..unchanged() };
+        assert!(plan_account_change(&saved, &other_login).is_err());
+        assert!(plan_account_change(&saved, &AccountUpdate { imap: None, ..unchanged() }).is_err());
+        // The same server in another spelling is the same server.
+        let respelt = AccountUpdate { imap: Some(ServerSettings { host: "IMAP.Example.Test".into(), ..saved.imap.clone().unwrap() }), ..unchanged() };
+        assert!(plan_account_change(&saved, &respelt).is_ok());
+    }
+
+    #[test]
+    fn a_browser_sign_in_changes_only_its_name() {
+        let server = ServerSettings { host: "outlook.office365.com".into(), port: 993, security: Security::Tls, username: "ann@outlook.com".into() };
+        let saved = AccountSettings { imap: Some(server), oauth: true, provider: Some(Provider::Microsoft), ..Default::default() };
+        // Whatever the form sends, the servers and the token stay the provider's.
+        let change = plan_account_change(&saved, &AccountUpdate { display_name: "Ann B".into(), password: TYPED.into(), imap: None, smtp: None }).unwrap();
+        assert!(!change.verify && change.password.is_none());
+        assert_eq!(change.settings, saved);
+    }
+
+    #[test]
+    fn failed_syncs_wait_longer_each_time() {
+        assert_eq!(retry_delay(1), Duration::from_secs(30));
+        assert_eq!(retry_delay(2), Duration::from_secs(2 * 60));
+        assert_eq!(retry_delay(3), Duration::from_secs(10 * 60));
+        assert_eq!(retry_delay(4), Duration::from_secs(60 * 60));
+        assert_eq!(retry_delay(9), Duration::from_secs(60 * 60), "the longest wait is repeated");
     }
 
     #[test]
@@ -1802,6 +1988,7 @@ pub fn run() {
                 db: Arc::new(Mutex::new(conn)),
                 interactive: Default::default(),
                 wakers: Default::default(),
+                retries: Default::default(),
                 outbox_wake: Notify::new(),
                 tray: Default::default(),
                 update: Default::default(),
@@ -1865,6 +2052,8 @@ pub fn run() {
             get_message,
             set_flags,
             add_account,
+            update_account,
+            retry_account,
             remove_account,
             reorder_accounts,
             sync_now,

@@ -27,19 +27,37 @@ pub fn insert_account(conn: &Connection, address: &str, display_name: &str, kind
     Ok(conn.last_insert_rowid())
 }
 
+/// Replace an account's name and servers. Its address, mail, folders and place stay.
+pub fn update_account(conn: &Connection, account_id: i64, display_name: &str, kind: &str, settings: &AccountSettings) -> Result<()> {
+    conn.execute(
+        "UPDATE accounts SET display_name = ?2, kind = ?3, settings = ?4 WHERE id = ?1",
+        params![account_id, display_name, kind, serde_json::to_string(settings)?],
+    )?;
+    Ok(())
+}
+
 pub fn list_accounts(conn: &Connection) -> Result<Vec<Account>> {
     let mut stmt = conn.prepare(
         "SELECT a.id, a.address, a.display_name, a.kind, (SELECT value FROM settings WHERE key = 'auth_server_' || a.id), a.settings
            FROM accounts a ORDER BY a.position, a.id",
     )?;
     let rows = stmt.query_map([], |r| {
+        let settings = serde_json::from_str::<AccountSettings>(&r.get::<_, String>(5)?).unwrap_or_default();
         // The table stores an Outlook account as "imap"; its settings say it is Outlook.
-        let settings: String = r.get(5)?;
-        let kind = match serde_json::from_str::<AccountSettings>(&settings) {
-            Ok(settings) if settings.kind() == "outlook" => "outlook".to_string(),
+        let kind = match settings.kind() {
+            "outlook" => "outlook".to_string(),
             _ => r.get(3)?,
         };
-        Ok(Account { id: r.get(0)?, address: r.get(1)?, display_name: r.get(2)?, kind, auth_server: r.get(4)? })
+        Ok(Account {
+            id: r.get(0)?,
+            address: r.get(1)?,
+            display_name: r.get(2)?,
+            kind,
+            auth_server: r.get(4)?,
+            oauth: settings.provider().is_some(),
+            imap: settings.imap.clone(),
+            smtp: settings.smtp.clone(),
+        })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -1074,6 +1092,31 @@ mod tests {
         insert_account(&conn, "katy@example.test", "Katy", AccountSettings::default().stored_kind(), &AccountSettings::default()).unwrap();
         let kinds: Vec<String> = list_accounts(&conn).unwrap().into_iter().map(|a| a.kind).collect();
         assert_eq!(kinds, ["outlook", "gmail", "imap"]);
+    }
+
+    #[test]
+    fn editing_an_account_keeps_its_mail_and_its_place() {
+        let mut conn = crate::store::open_in_memory().unwrap();
+        let first = insert_account(&conn, "ann@example.test", "Ann", "imap", &AccountSettings::default()).unwrap();
+        let second = insert_account(&conn, "bob@example.test", "Bob", "imap", &AccountSettings::default()).unwrap();
+        let folder = upsert_folder(&conn, first, "INBOX", "Inbox", "inbox").unwrap();
+        crate::sample_data::fill(&mut conn, first, folder, 5, 1_700_000_000).unwrap();
+        let settings: AccountSettings = serde_json::from_value(serde_json::json!({
+            "imap": { "host": "imap.example.test", "port": 143, "security": "starttls", "username": "ann@example.test" },
+            "smtp": { "host": "smtp.new.example", "port": 465, "security": "tls", "username": "ann@example.test" }
+        }))
+        .unwrap();
+        update_account(&conn, first, "Ann B", settings.stored_kind(), &settings).unwrap();
+
+        let accounts = list_accounts(&conn).unwrap();
+        assert_eq!(accounts.iter().map(|a| a.id).collect::<Vec<_>>(), [first, second], "the order stays");
+        let ann = &accounts[0];
+        assert_eq!((ann.address.as_str(), ann.display_name.as_str()), ("ann@example.test", "Ann B"));
+        assert_eq!(ann.imap.as_ref().map(|s| s.port), Some(143));
+        assert_eq!(ann.smtp.as_ref().map(|s| s.host.as_str()), Some("smtp.new.example"));
+        // Its mail is still there, under the same account.
+        let count: i64 = conn.query_row("SELECT count(*) FROM messages WHERE account_id = ?1", [first], |r| r.get(0)).unwrap();
+        assert_eq!(count, 5);
     }
 
     #[test]

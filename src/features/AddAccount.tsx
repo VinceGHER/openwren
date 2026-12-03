@@ -19,7 +19,7 @@ export function guessHost(address: string, prefix = "imap"): string {
   return domain ? `${prefix}.${domain.toLowerCase()}` : "";
 }
 
-interface Server {
+export interface Server {
   host: string;
   port: string;
   security: Security;
@@ -38,7 +38,24 @@ interface Servers {
   outgoing: Server;
 }
 
-function ServerRow({ id, title, optional, protocol, value, onChange }: { id: string; title: string; optional?: boolean; protocol: "imap" | "smtp"; value: Server; onChange: (s: Server) => void }) {
+/** One server's name, port and encryption. `lockHost` shows the name without letting it change. */
+export function ServerRow({
+  id,
+  title,
+  optional,
+  lockHost,
+  protocol,
+  value,
+  onChange,
+}: {
+  id: string;
+  title: string;
+  optional?: boolean;
+  lockHost?: boolean;
+  protocol: "imap" | "smtp";
+  value: Server;
+  onChange: (s: Server) => void;
+}) {
   return (
     <>
       <label className={`${fieldCaption} mt-3`} htmlFor={id}>
@@ -46,7 +63,7 @@ function ServerRow({ id, title, optional, protocol, value, onChange }: { id: str
         {optional && <span className="text-ink3"> (optional, needed to send mail)</span>}
       </label>
       <div className="grid grid-cols-[1fr_80px_150px] gap-2">
-        <input id={id} value={value.host} placeholder={`${protocol}.company.com`} className={fieldBox} autoComplete="off" onChange={(e) => onChange({ ...value, host: e.target.value, edited: true })} />
+        <input id={id} value={value.host} placeholder={`${protocol}.company.com`} disabled={lockHost} className={fieldBox + (lockHost ? " bg-canvas text-ink2" : "")} autoComplete="off" onChange={(e) => onChange({ ...value, host: e.target.value, edited: true })} />
         <input aria-label={`${title} port`} inputMode="numeric" value={value.port} onChange={(e) => onChange({ ...value, port: e.target.value })} className={fieldBox} />
         <select
           aria-label={`${title} encryption`}
@@ -68,11 +85,11 @@ function ServerRow({ id, title, optional, protocol, value, onChange }: { id: str
   );
 }
 
-function toSettings(server: Server, username: string): ServerSettings {
+export function toSettings(server: Server, username: string): ServerSettings {
   return { host: server.host.trim(), port: Number(server.port), security: server.security, username };
 }
 
-const validPort = (s: Server) => Number.isInteger(Number(s.port)) && Number(s.port) >= 1 && Number(s.port) <= 65535;
+export const validPort = (s: Server) => Number.isInteger(Number(s.port)) && Number(s.port) >= 1 && Number(s.port) <= 65535;
 
 /**
  * What was typed, kept while OpenWren runs so that closing the dialog after a

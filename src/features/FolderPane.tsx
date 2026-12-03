@@ -167,6 +167,7 @@ function SyncStatus() {
   const setDialog = useStore((s) => s.setDialog);
   const accounts = useStore((s) => s.accounts);
   const progress = useStore((s) => s.progress);
+  const retryAccount = useStore((s) => s.retryAccount);
   // Where the line is on screen while the list of accounts is open above it.
   const [open, setOpen] = useState<{ left: number; bottom: number } | null>(null);
   useEffect(() => {
@@ -219,6 +220,11 @@ function SyncStatus() {
                   <div className="min-w-0 flex-1">
                     <div className="selectable truncate text-[13px] text-ink">{a.address}</div>
                     <div className={`selectable text-xs break-words ${bad ? "text-danger" : "text-ink2"}`}>{statusText(p) || "Waiting…"}</div>
+                    {bad && (
+                      <Button className="mt-1.5 h-7" onClick={() => void retryAccount(a.id)}>
+                        Try again
+                      </Button>
+                    )}
                   </div>
                 </div>
               );

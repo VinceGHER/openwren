@@ -1,6 +1,7 @@
 import { IconArrowLeft } from "@tabler/icons-react";
 import { useCallback, useEffect, useState } from "react";
 import { AddAccount } from "../features/AddAccount";
+import { EditAccount } from "../features/EditAccount";
 import { Settings } from "../features/Settings";
 import { FolderPane } from "../features/FolderPane";
 import { MessageList } from "../features/MessageList";
@@ -191,6 +192,7 @@ function WhatsNewDialog() {
 
 export function App() {
   const dialog = useStore((s) => s.dialog);
+  const editingAccount = useStore((s) => s.editingAccount);
   const init = useStore((s) => s.init);
   const messageId = useStore((s) => s.messageId);
   const folderId = useStore((s) => s.folderId);
@@ -287,6 +289,7 @@ export function App() {
       {!welcome && !dialog && <WhatsNewDialog />}
       {dialog === "add-account" && <AddAccount />}
       {dialog === "settings" && <Settings />}
+      {editingAccount && <EditAccount account={editingAccount} />}
       {sourceOf !== null && <SourceView key={sourceOf} id={sourceOf} />}
       <ToastBar />
     </div>
