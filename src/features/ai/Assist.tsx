@@ -4,7 +4,7 @@ import { BubbleMenu } from "@tiptap/react/menus";
 import { useEffect, useState } from "react";
 import { errorText } from "../../backend";
 import { Button } from "../../components/ui";
-import { answerHtml } from "../../lib/ai";
+import { answerHtml, quotedTail } from "../../lib/ai";
 import { useStore } from "../../store";
 import type { AiRequestInput } from "../../types";
 import { SentChip } from "./SentChip";
@@ -82,8 +82,10 @@ export function Assist({ editor, writing, setWriting, request, placeholder, onSu
       const result = await runAi(request(from.trim()));
       if (!result) return;
       if (result.held) return setHeld(result.held);
-      const replaced = before ?? (editor.isEmpty ? "" : editor.getHTML());
-      editor.commands.setContent(answerHtml(result.text), { emitUpdate: true });
+      const now = editor.isEmpty ? "" : editor.getHTML();
+      const replaced = before ?? now;
+      // In a reply the quoted message stays under the draft.
+      editor.commands.setContent(answerHtml(result.text) + quotedTail(now), { emitUpdate: true });
       if (result.subject) onSubject?.(result.subject);
       setDrafted({ note: from.trim(), before: replaced, requestId: result.requestId });
       setWriting(false);

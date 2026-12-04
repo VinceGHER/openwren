@@ -90,6 +90,13 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const html = useRef(start.html);
+  // What a new reply holds before anything is typed: the quoted message. The editor writes
+  // it in its own way, so this is noted again once the editor exists. A saved reply has none.
+  const untouched = useRef<string | null>(start.id === undefined ? start.html : null);
+  /** True while nothing has been written: no text, or only the quoted message as it came. */
+  const empty = () => !html.current || html.current === untouched.current;
+  /** True once the editor has been handed out: what it reports before that is its starting text. */
+  const handed = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
   // A message the rules hold back gets no "Write for me": its text may not go to a model.
@@ -100,7 +107,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
   // While it is on, an empty reply opens with the note box, and Reply puts the cursor in it.
   const noteWanted = useStore((s) => s.settings.ai_write_open !== "off");
   const setSetting = useStore((s) => s.setSetting);
-  const [writing, setWriting] = useState(noteWanted && start.id === undefined && !start.html);
+  const [writing, setWriting] = useState(noteWanted && start.id === undefined);
   const [noteAsked, setNoteAsked] = useState(false);
   const assistActive = useRef(false);
 
@@ -129,7 +136,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
     const wanted = replyRecipients(m, replyRequest.everyone, own);
     if (wanted.to !== recipients.to || wanted.cc !== recipients.cc) {
       setRecipients(wanted);
-      if (html.current || draftId.current !== undefined) touch();
+      if (!empty() || draftId.current !== undefined) touch();
     }
     if (open === "closed") setOpen("asked");
     else focusEditor();
@@ -144,12 +151,12 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
     if (box.current?.contains(e.relatedTarget) || !document.hasFocus()) return;
     // The text about to be sent to a model is shown in front; the draft it brings belongs in this box.
     if (assistActive.current || useStore.getState().sendPreview) return;
-    if (!busy && !html.current && files.length === 0 && draftId.current === undefined) setOpen("closed");
+    if (!busy && empty() && files.length === 0 && draftId.current === undefined) setOpen("closed");
   }
 
   async function submit() {
     if (busy) return;
-    if (!html.current && files.length === 0) return focusEditor();
+    if (empty() && files.length === 0) return focusEditor();
     setError("");
     setBusy(true);
     try {
@@ -240,15 +247,22 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
       {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} focusNote={noteAsked || open === "asked"} onActive={(active) => (assistActive.current = active)} />}
       <RichText
         className="max-h-[40vh] min-h-28"
-        onEditor={setEditor}
+        onEditor={(created) => {
+          setEditor(created);
+          if (untouched.current !== null && html.current === untouched.current) html.current = untouched.current = created.isEmpty ? "" : created.getHTML();
+          handed.current = true;
+        }}
         label={`Reply to ${m.fromName || m.fromAddress}`}
         initial={start.html}
         // With the note box open, Reply puts the cursor there, not in the text.
         autoFocus={open === "asked" && !(assist && writing)}
         onChange={(value) => {
           if (value === html.current) return; // the editor also reports its starting text
+          // The starting text of a new reply, written the editor's way: nothing was typed yet.
+          const starting = !handed.current && untouched.current !== null && html.current === untouched.current;
           html.current = value;
-          touch();
+          if (starting) untouched.current = value;
+          else touch();
         }}
         toolbarEnd={
           <>
@@ -281,7 +295,8 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
         </p>
       )}
       <div className="mt-2 flex items-center gap-1">
-        <span className="text-xs text-ink3">The original message is included below your text.</span>
+        {/* Only a reply saved by an earlier version keeps its quote apart from the text. */}
+        {start.quote && <span className="text-xs text-ink3">The original message is included below your text.</span>}
         <IconButton label="Discard reply" className="ml-auto" onClick={() => void discard()}>
           <IconTrash size={18} />
         </IconButton>

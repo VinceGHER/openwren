@@ -29,6 +29,18 @@ export function neverSendEntry(typed: string): NeverSend | null {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain) ? { kind: "domain", value: domain } : null;
 }
 
+/**
+ * The quoted message at the end of a reply's text, with the line that says who wrote it:
+ * what a draft written by a model must leave in place. Empty when the text quotes nothing.
+ */
+export function quotedTail(html: string): string {
+  const quote = html.indexOf("<blockquote");
+  if (quote < 0) return "";
+  const before = html.slice(0, quote);
+  const intro = before.lastIndexOf("<p>");
+  return html.slice(intro >= 0 && /wrote:<\/p>$/.test(before) ? intro : quote);
+}
+
 /** A model's plain-text answer as the HTML the editor holds: one paragraph per block, with line breaks kept. */
 export function answerHtml(text: string): string {
   const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

@@ -3,7 +3,6 @@ import { backend, errorText } from "./backend";
 import type { UpdateAvailable } from "./backend";
 import { longTime, useTwelveHourClock } from "./lib/dates";
 import { parseMailto } from "./lib/mailto";
-import { cleanMail } from "./lib/privacy";
 import { SIGNATURE_CID, hasPicture, signatureHtml } from "./lib/signature";
 import { whatsNew } from "./lib/whatsNew";
 import type { WhatsNew } from "./lib/whatsNew";
@@ -243,33 +242,36 @@ const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 const plural = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
 
-/** The original message as it is quoted under a reply or forward. */
-function quoteOf(m: MessageDetail, forward: boolean): string {
-  const when = longTime(new Date(m.date * 1000), new Date());
-  // Quoted mail is sent on to others: leave the trackers out of it.
-  const body = m.html ? cleanMail(m.html).html : `<p>${escapeHtml(m.plain).replace(/\n/g, "<br>")}</p>`;
-  const intro = forward
-    ? `<p>---------- Forwarded message ----------<br>From: ${escapeHtml(m.fromName)} &lt;${escapeHtml(m.fromAddress)}&gt;<br>Date: ${when}<br>Subject: ${escapeHtml(m.subject)}<br>To: ${escapeHtml(m.to)}</p>`
-    : `<p>On ${when}, ${escapeHtml(m.fromName)} wrote:</p>`;
-  return `${intro}<blockquote style="margin:0 0 0 8px;padding-left:10px;border-left:3px solid #e3e6ea">${body}</blockquote>`;
+/** A message's text as plain paragraphs the writer can edit. */
+function textParagraphs(m: MessageDetail): string {
+  // A message with only an HTML part still has its text: the engine derives it.
+  const text = m.plain.trim() || new DOMParser().parseFromString(m.html ?? "", "text/html").body.textContent?.trim() || "";
+  return text
+    .split(/\n{2,}/)
+    .map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+}
+
+/** The full date: "Today" would be wrong by the time the mail is read. */
+const fullDate = (m: MessageDetail) => new Date(m.date * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/**
+ * The message being answered, quoted as text under the reply: who wrote it and when, then
+ * its text. It goes into the editor, so the writer can shorten it, answer between its lines
+ * or remove it before sending.
+ */
+function quotedText(m: MessageDetail): string {
+  return `<p>On ${fullDate(m)}, ${escapeHtml(m.fromName || m.fromAddress)} wrote:</p><blockquote>${textParagraphs(m)}</blockquote>`;
 }
 
 /**
  * A message as text the writer can edit, for forwarding: who sent it and when,
- * then its text as plain paragraphs. Unlike a reply's quote this goes into the
- * editor, so it can be shortened or corrected before it is sent on.
+ * then its text as plain paragraphs. It goes into the editor, so it can be
+ * shortened or corrected before it is sent on.
  */
 function forwardedText(m: MessageDetail): string {
-  // The full date: "Today" would be wrong by the time the forward is read.
-  const when = new Date(m.date * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  // A message with only an HTML part still has its text: the engine derives it.
-  const text = m.plain.trim() || new DOMParser().parseFromString(m.html ?? "", "text/html").body.textContent?.trim() || "";
-  const paragraphs = text
-    .split(/\n{2,}/)
-    .map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, "<br>")}</p>`)
-    .join("");
   const from = m.fromName && m.fromName !== m.fromAddress ? `${escapeHtml(m.fromName)} &lt;${escapeHtml(m.fromAddress)}&gt;` : escapeHtml(m.fromAddress);
-  return `<p>---------- Forwarded message ----------<br>From: ${from}<br>Date: ${when}<br>Subject: ${escapeHtml(m.subject)}<br>To: ${escapeHtml(m.to)}</p>${paragraphs}`;
+  return `<p>---------- Forwarded message ----------<br>From: ${from}<br>Date: ${fullDate(m)}<br>Subject: ${escapeHtml(m.subject)}<br>To: ${escapeHtml(m.to)}</p>${textParagraphs(m)}`;
 }
 
 const prefixed = (prefix: string, subject: string) => (new RegExp(`^${prefix}:`, "i").test(subject) ? subject : `${prefix}: ${subject}`);
@@ -282,15 +284,16 @@ export function replyRecipients(m: MessageDetail, everyone: boolean, own: string
   return { to: [sender, notMe(m.toAddresses)].filter(Boolean).join(", "), cc: notMe(m.ccAddresses) };
 }
 
-/** A reply to the sender of `m`, with nothing typed yet. */
+/** A reply to the sender of `m`, with nothing typed yet: an empty line, and the message quoted under it. */
 export function replyDraft(m: MessageDetail): Draft {
   return {
     accountId: m.accountId,
     ...replyRecipients(m, false, ""),
     bcc: "",
     subject: prefixed("Re", m.subject),
-    html: "",
-    quote: quoteOf(m, false),
+    html: `<p></p>${quotedText(m)}`,
+    // Replies saved by earlier versions keep their quote here, apart from the text.
+    quote: "",
     inReplyTo: m.messageIdHeader,
     references: [m.references, m.messageIdHeader].filter(Boolean).join(" ") || null,
     replyTo: { id: m.id, date: m.date, from: m.fromAddress },

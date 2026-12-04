@@ -72,6 +72,7 @@ export function RichText({ initial, onChange, label, autoFocus, className = "", 
         link: editor.isActive("link"),
       },
   });
+  // The editor that is in use: in development React makes one, discards it and makes another.
   useEffect(() => {
     if (editor) onEditor?.(editor);
   }, [editor]);

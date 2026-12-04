@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aiOn, answerHtml, neverSendEntry, neverSendList } from "./ai";
+import { aiOn, answerHtml, neverSendEntry, neverSendList, quotedTail } from "./ai";
 
 describe("aiOn", () => {
   it("is off until it is switched on and a server and a model are entered", () => {
@@ -37,6 +37,18 @@ describe("neverSendEntry", () => {
     expect(neverSendEntry("my bank")).toBeNull();
     expect(neverSendEntry("mybank")).toBeNull();
     expect(neverSendEntry("a@b")).toBeNull();
+  });
+});
+
+describe("quotedTail", () => {
+  it("is the quoted message with the line that introduces it", () => {
+    const quote = "<p>On 4 Dec 2026, 10:53, Mona Kane wrote:</p><blockquote><p>Hi team,</p></blockquote>";
+    expect(quotedTail(`<p>Hi Mona,</p><p>Looks good.</p>${quote}`)).toBe(quote);
+    expect(quotedTail(`<p></p>${quote}`)).toBe(quote);
+  });
+  it("is the quote alone without such a line, and nothing without a quote", () => {
+    expect(quotedTail("<p>See below.</p><blockquote><p>Old text</p></blockquote>")).toBe("<blockquote><p>Old text</p></blockquote>");
+    expect(quotedTail("<p>Hello</p>")).toBe("");
   });
 });
 
