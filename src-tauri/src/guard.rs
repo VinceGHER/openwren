@@ -133,6 +133,7 @@ pattern!(
     r"(?i)^((best|kind|warm|kindest|many) (regards|wishes|thanks)|regards|thanks( a lot| again| in advance)?|thank you( very much)?|cheers|sincerely|yours (sincerely|truly|faithfully)|all the best|mit (freundlichen|besten|herzlichen) gr[üu](ß|ss)en|(freundliche|viele|liebe|beste|herzliche|sch[öo]ne) gr[üu](ß|ss)e|gruss|gru[ßs]|mfg|vielen dank|danke|(bien )?cordialement|bien [àa] vous|(meilleures |sinc[èe]res )?salutations|merci( beaucoup| d'avance)?)\b[\s,.!]*"
 );
 
+pattern!(link, r"https?://[^\s<>\x22')\]]+");
 pattern!(email, r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+");
 pattern!(iban, r"\b[A-Z]{2}\d{2}( ?[A-Z0-9]{4}){2,7}( ?[A-Z0-9]{1,3})?\b");
 pattern!(card, r"\b\d([ -]?\d){12,18}\b");
@@ -252,6 +253,15 @@ impl Mask {
 
     /// `text` with email addresses, bank accounts, card numbers, phone numbers and known names hidden.
     pub fn hide(&mut self, text: &str) -> String {
+        // What follows the "?" of a link is of no use to a model, and is where mailings put
+        // the codes that say who clicked. It is cut and not put back.
+        let text = &link()
+            .replace_all(text, |found: &regex::Captures| match found[0].split_once('?') {
+                // A comma or full stop right after the link belongs to the sentence, not to the link.
+                Some((address, rest)) => format!("{address}{}", &rest[rest.trim_end_matches(['.', ',', ';', ':', '!']).len()..]),
+                None => found[0].to_string(),
+            })
+            .into_owned();
         let regions: Vec<phonenumber::country::Id> = self.regions.iter().copied().chain(REGIONS.iter().filter_map(|region| region.parse().ok())).collect();
         // Addresses first: the digits in them must not be taken for a phone number.
         let text = email().replace_all(text, |found: &regex::Captures| self.placeholder("EMAIL", &found[0])).into_owned();
@@ -369,6 +379,15 @@ mod tests {
         let long = format!("Thanks for the update, I will read it tonight.\n{}", "More text.\n".repeat(20));
         assert_eq!(trim(&long), long.trim_end());
         assert_eq!(trim("Thanks for sending this over so quickly, much appreciated.\nSee you Monday."), "Thanks for sending this over so quickly, much appreciated.\nSee you Monday.");
+    }
+
+    #[test]
+    fn a_link_loses_what_follows_its_question_mark() {
+        let mut mask = Mask::default();
+        let hidden = mask.hide("See https://www.linkedin.com/comm/jobs/view/4012?trk=eml-jobs&refId=ab%3D%3D&user=katy@example.com, or (https://example.com/a?b=1). Plain: https://example.com/path#part and http://x.example/?");
+        assert_eq!(hidden, "See https://www.linkedin.com/comm/jobs/view/4012, or (https://example.com/a). Plain: https://example.com/path#part and http://x.example/");
+        assert_eq!(mask.hidden().len(), 0, "the address inside the link went with the rest of it");
+        assert_eq!(mask.hide("Is it ready? Write to anna@example.org."), "Is it ready? Write to [EMAIL_1].");
     }
 
     #[test]

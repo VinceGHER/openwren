@@ -251,7 +251,7 @@ function Rules() {
 
       <div className={`${heading} mt-5`}>Always left out or masked</div>
       <ul className="mb-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px] text-ink2">
-        {["Sign-in codes and password resets", "Mail that carries a warning", "Encrypted mail", "Attached files", "Quoted earlier messages and signatures", "Headers other than sender, date and subject"].map((item) => (
+        {["Sign-in codes and password resets", "Mail that carries a warning", "Encrypted mail", "Attached files", "Quoted earlier messages and signatures", "Headers other than sender, date and subject", "The part of a link after its question mark"].map((item) => (
           <li key={item} className="flex gap-1.5">
             <IconCheck size={15} className="mt-0.5 flex-none text-brand" />
             {item}
