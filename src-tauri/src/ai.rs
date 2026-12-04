@@ -1000,6 +1000,29 @@ mod tests {
         assert_eq!((config.server.as_str(), config.ours), ("https://other.example/v1", None));
     }
 
+    /// Against a copy of the service on this computer (see service/README.md), started with
+    /// DEV_CODE=123456 and holding an account for the address in OPENWREN_AI_TEST_EMAIL:
+    /// `OPENWREN_AI_URL=http://localhost:8788 OPENWREN_AI_TEST_EMAIL=... cargo test -- --ignored local_service`
+    #[tokio::test]
+    #[ignore]
+    async fn signs_in_to_a_local_service() {
+        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        let email = std::env::var("OPENWREN_AI_TEST_EMAIL").expect("set OPENWREN_AI_TEST_EMAIL");
+        ai_send_code(email.clone()).await.unwrap();
+        assert!(ai_sign_in(email.clone(), "000000".into()).await.is_err(), "a wrong code is refused");
+        assert_eq!(ai_sign_in(email.clone(), "123456".into()).await.unwrap(), email);
+        let account = ai_account().await.unwrap().expect("signed in");
+        assert_eq!(account.email, email);
+        assert!(account.paid);
+        // The model route accepts the sign-in: without model credentials the service answers
+        // that the model could not be reached, not that the sign-in is refused.
+        let config = Config { server: format!("{}/eu/v1", service_base()), model: "openwren-ai".into(), on: true, ours: Some("eu".into()) };
+        let error = chat(&config, config.key().await.unwrap().as_deref(), "s", "u").await.err().map(|e| e.0).unwrap_or_default();
+        assert!(!error.contains("sign-in") && !error.contains("subscription"), "{error}");
+        ai_sign_out().await.unwrap();
+        assert!(ai_account().await.unwrap().is_none());
+    }
+
     #[tokio::test]
     async fn chat_gives_openwren_ai_its_own_sentences() {
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
