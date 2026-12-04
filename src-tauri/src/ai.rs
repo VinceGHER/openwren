@@ -15,7 +15,7 @@ use tauri::State;
 
 use crate::error::{Error, Result};
 use crate::guard::{self, Mask, Never};
-use crate::model::{AiRequest, MessageSummary};
+use crate::model::{AiRequest, ContactNotes, MessageSummary};
 use crate::{db, AppState};
 
 /// The keyring entry that holds the key of the user's model server.
@@ -127,6 +127,25 @@ fn never_send(conn: &Connection) -> Result<Vec<Never>> {
     Ok(db::get_setting(conn, "ai_never_send")?.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
 }
 
+/// What the user wrote down about the people in a request, as text to add to it. Empty when
+/// there is nothing. `people` are (the name to call them by, their address).
+fn notes_on(conn: &Connection, people: &[(String, String)]) -> Result<String> {
+    let mut text = String::new();
+    let mut seen: Vec<String> = Vec::new();
+    for (name, address) in people {
+        let address = address.trim().to_lowercase();
+        if seen.contains(&address) {
+            continue;
+        }
+        let notes = db::contact_notes(conn, &address)?;
+        if !notes.is_empty() {
+            text.push_str(&format!("\n\nWhat the reader of this mail wrote down about {name}:\n{}", notes.iter().map(|note| format!("- {note}")).collect::<Vec<_>>().join("\n")));
+        }
+        seen.push(address);
+    }
+    Ok(text)
+}
+
 /// How a text ends. With a signature below it, a name at the end would stand there twice.
 fn ending(signed: bool) -> &'static str {
     if signed {
@@ -152,6 +171,7 @@ fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Re
     let mut left_out = 0;
     let mut parts = Vec::new();
     let mut subject = String::new();
+    let mut people: Vec<(String, String)> = Vec::new();
     for &message in &ids[earlier..] {
         let detail = db::message_detail(conn, message)?;
         let m = &detail.summary;
@@ -174,8 +194,10 @@ fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Re
         }
         let from = if m.from_name.is_empty() { &m.from_address } else { &m.from_name };
         parts.push(format!("From: {from}\nDate: {}\nSubject: {}\n\n{text}", date(m.date), m.subject));
+        people.push((from.clone(), m.from_address.clone()));
     }
     let mut text = parts.join("\n\n---\n\n");
+    text.push_str(&notes_on(conn, &people)?);
     if left_out > 0 {
         text.push_str(&format!("\n\n({left_out} of the messages in this conversation are left out.)"));
     }
@@ -221,7 +243,9 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
         },
         Request::Draft { account_id, to, note, signed } => {
             let name = name_of(*account_id)?;
-            let user = mask.hide(&format!("The writer's name: {name}\nTo: {}\nThe writer's note: {}", to.trim(), note.trim()));
+            // The recipients' addresses, to look up what the writer keeps about them.
+            let people: Vec<(String, String)> = to.split(|c: char| c.is_whitespace() || "<>,;\"".contains(c)).filter(|word| word.contains('@')).map(|address| (address.to_string(), address.to_string())).collect();
+            let user = mask.hide(&format!("The writer's name: {name}\nTo: {}\nThe writer's note: {}{}", to.trim(), note.trim(), notes_on(conn, &people)?));
             Prepared {
                 kind: "draft",
                 subject: note.trim().chars().take(80).collect(),
@@ -485,6 +509,21 @@ pub struct Sent {
     text: String,
 }
 
+/// Replace the notes on an address; with none, the address is forgotten.
+#[tauri::command]
+pub fn set_contact_notes(state: State<'_, AppState>, address: String, notes: Vec<String>) -> Result<()> {
+    if !address.contains('@') {
+        return Err(Error("Choose a contact by their address.".into()));
+    }
+    db::set_contact_notes(&db::lock(&state.db), &address, &notes)
+}
+
+/// Every address the user wrote notes on.
+#[tauri::command]
+pub fn contacts_with_notes(state: State<'_, AppState>) -> Result<Vec<ContactNotes>> {
+    db::contacts_with_notes(&db::lock(&state.db))
+}
+
 /// One request with the exact text that left this computer.
 #[tauri::command]
 pub fn ai_request(state: State<'_, AppState>, id: i64) -> Result<Option<Sent>> {
@@ -580,6 +619,19 @@ mod tests {
         let prepared = prepare(&conn, &Request::Ask { question: "Where do I send the expense reports?".into() }).unwrap();
         assert!(prepared.held.unwrap().starts_with("No mail on this computer that may be sent"));
         assert!(prepare(&conn, &Request::Ask { question: "what about the weather".into() }).unwrap().held.is_some());
+    }
+
+    #[test]
+    fn notes_on_the_people_in_a_request_go_with_it() {
+        let (conn, id) = mailbox();
+        db::set_contact_notes(&conn, "laurence@contoso.example", &["Handles expenses".into(), "Reach him at l.g@contoso.example".into()]).unwrap();
+        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        assert!(reply.user.contains("What the reader of this mail wrote down about Laurence:\n- Handles expenses\n- Reach him at [EMAIL_"), "notes are masked like the rest: {}", reply.user);
+        assert_eq!(reply.user.matches("wrote down about").count(), 1, "one block for two messages of the same sender");
+        let draft = prepare(&conn, &Request::Draft { account_id: 1, to: "Laurence <laurence@contoso.example>, mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
+        assert!(draft.user.contains("- Handles expenses"));
+        let other = prepare(&conn, &Request::Draft { account_id: 1, to: "mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
+        assert!(!other.user.contains("Handles expenses"));
     }
 
     #[test]

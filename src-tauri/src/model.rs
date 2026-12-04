@@ -342,6 +342,16 @@ pub struct AiRequest {
     pub reason: String,
 }
 
+/// What the user wrote down about one address, for drafts and summaries to take into account.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactNotes {
+    pub address: String,
+    /// The name mail from this address carries, when known.
+    pub name: String,
+    pub notes: Vec<String>,
+}
+
 /// How an account proves who it is: a password, or an OAuth access token.
 pub enum Secret {
     Password(String),

@@ -5,7 +5,7 @@ import { Button, Chip, IconButton, fieldBox, fieldCaption } from "../../componen
 import { neverSendEntry, neverSendList } from "../../lib/ai";
 import { shortTime } from "../../lib/dates";
 import { useStore } from "../../store";
-import type { AiRequests, AiStatus, NeverSend } from "../../types";
+import type { AiRequests, AiStatus, Contact, ContactNotes, NeverSend } from "../../types";
 
 const note = "mb-4 -mt-2 text-[13px] text-ink2";
 const heading = "mb-1 font-semibold";
@@ -289,9 +289,156 @@ function Rules() {
   );
 }
 
+/** The user's own notes on the people they write with, by address. */
+function Contacts() {
+  const [list, setList] = useState<ContactNotes[]>([]);
+  const [open, setOpen] = useState<{ address: string; name: string } | null>(null);
+  const [typed, setTyped] = useState("");
+  const [found, setFound] = useState<Contact[]>([]);
+  const [note, setNote] = useState("");
+  const [problem, setProblem] = useState("");
+  const load = () =>
+    backend
+      .contactsWithNotes()
+      .then((all) => {
+        setList(all);
+        setOpen((now) => now ?? all[0] ?? null);
+      })
+      .catch((e) => setProblem(errorText(e)));
+  useEffect(() => void load(), []);
+  // People already written with, as the composer suggests them.
+  useEffect(() => {
+    let current = true;
+    if (!typed.trim()) return setFound([]);
+    void backend
+      .suggestContacts(typed.trim())
+      .then((contacts) => current && setFound(contacts))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [typed]);
+
+  const notes = list.find((c) => c.address === open?.address)?.notes ?? [];
+  const save = (next: string[]) => {
+    if (!open) return;
+    setProblem("");
+    void backend
+      .setContactNotes(open.address, next)
+      .then(load)
+      .catch((e) => setProblem(errorText(e)));
+  };
+  const choose = (contact: { address: string; name: string }) => {
+    setOpen({ address: contact.address.toLowerCase(), name: contact.name });
+    setTyped("");
+    setNote("");
+  };
+  const addNote = () => {
+    if (!note.trim()) return;
+    save([...notes, note.trim()]);
+    setNote("");
+  };
+  const entry = neverSendEntry(typed);
+  const row = "flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left";
+
+  return (
+    <>
+      <p className="mb-4 text-[13px] text-ink2">Notes you keep about an address, so a draft or a summary knows who it is about. They are stored encrypted on this computer, and only you add them.</p>
+      <div className="flex min-h-[300px] gap-4">
+        <div className="w-[190px] flex-none">
+          <input className={`${fieldBox} mb-2`} value={typed} placeholder="Find a contact" aria-label="Find a contact" autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} />
+          {typed.trim() ? (
+            <>
+              {found.map((c) => (
+                <button key={c.address} type="button" className={`${row} hover:bg-hover`} onClick={() => choose(c)}>
+                  <span className="max-w-full truncate">{c.name || c.address}</span>
+                  <span className="max-w-full truncate text-xs text-ink2">{c.address}</span>
+                </button>
+              ))}
+              {/* Someone not written with yet: a full address is enough. */}
+              {entry?.kind === "sender" && !found.some((c) => c.address.toLowerCase() === entry.value) && (
+                <button type="button" className={`${row} hover:bg-hover`} onClick={() => choose({ address: entry.value, name: "" })}>
+                  <span className="max-w-full truncate">{entry.value}</span>
+                  <span className="text-xs text-ink2">Add notes on this address</span>
+                </button>
+              )}
+              {found.length === 0 && entry?.kind !== "sender" && <p className="px-2.5 text-[13px] text-ink3">Nobody found. Type the full address to add someone.</p>}
+            </>
+          ) : list.length === 0 ? (
+            <p className="px-2.5 text-[13px] text-ink3">No notes yet. Find a contact to add the first.</p>
+          ) : (
+            list.map((c) => (
+              <button key={c.address} type="button" aria-current={open?.address === c.address} className={`${row} ${open?.address === c.address ? "bg-sel" : "hover:bg-hover"}`} onClick={() => choose(c)}>
+                <span className="max-w-full truncate">{c.name || c.address}</span>
+                <span className="text-xs text-ink2">{c.notes.length === 1 ? "1 note" : `${c.notes.length} notes`}</span>
+              </button>
+            ))
+          )}
+        </div>
+        <div className="min-w-0 flex-1 border-l border-edge pl-4">
+          {!open ? (
+            <p className="text-[13px] text-ink3">Choose a contact to see or add notes.</p>
+          ) : (
+            <>
+              <div className="mb-3">
+                <div className="selectable truncate">{open.name || open.address}</div>
+                {open.name && <div className="selectable truncate text-[13px] text-ink3">{open.address}</div>}
+              </div>
+              <div className={heading}>Notes</div>
+              <div className="mb-2 rounded-[10px] border border-edge">
+                {notes.map((text, i) => (
+                  <div key={`${i}-${text}`} className="flex items-center gap-2 border-b border-edge py-1 pr-1.5 pl-3">
+                    <span className="selectable min-w-0 flex-1">{text}</span>
+                    <IconButton label={`Remove the note "${text}"`} className="size-7" onClick={() => save(notes.filter((_, at) => at !== i))}>
+                      <IconX size={15} />
+                    </IconButton>
+                  </div>
+                ))}
+                <div className="flex items-center gap-2 py-1 pr-1.5 pl-3">
+                  <input
+                    className="selectable min-w-0 flex-1 bg-transparent py-1 outline-none placeholder:text-ink3"
+                    value={note}
+                    placeholder="Add a note, such as: handles expenses"
+                    aria-label={`Add a note on ${open.name || open.address}`}
+                    onChange={(e) => setNote(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && addNote()}
+                  />
+                  <Button className="h-7 flex-none" onClick={addNote}>
+                    <IconPlus size={15} /> Add
+                  </Button>
+                </div>
+              </div>
+              {problem && (
+                <p className="mb-2 text-[13px] text-danger" role="alert">
+                  {problem}
+                </p>
+              )}
+              <div className="mt-4 flex items-center gap-2">
+                <span className="min-w-0 flex-1 text-xs text-ink2">Notes go to the model only with a request about a conversation this person is in.</span>
+                {notes.length > 0 && (
+                  <Button
+                    className="h-7 flex-none text-[13px] text-danger"
+                    onClick={() => {
+                      save([]);
+                      setOpen(null);
+                    }}
+                  >
+                    Forget this contact
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
 const TABS: [string, () => React.ReactNode][] = [
   ["Model and features", Model],
   ["What may be sent", Rules],
+  ["Notes on your contacts", Contacts],
 ];
 
 /** Settings, AI: the model server, what it may be used for, and what may be sent to it. */

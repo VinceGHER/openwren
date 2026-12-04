@@ -9,6 +9,7 @@ import type {
   AiRequests,
   AiSent,
   AiStatus,
+  ContactNotes,
   Contact,
   Flags,
   Folder,
@@ -171,6 +172,10 @@ export interface Backend {
   aiRequests(limit: number): Promise<AiRequests>;
   /** One request with the text that was sent; null once it is older than 30 days. */
   aiRequest(id: number): Promise<AiSent | null>;
+  /** Replaces the notes on an address; with none, the address is forgotten. */
+  setContactNotes(address: string, notes: string[]): Promise<void>;
+  /** Every address the user wrote notes on. */
+  contactsWithNotes(): Promise<ContactNotes[]>;
 
   openLink(url: string): Promise<void>;
   /** Folders or messages of an account changed. */
@@ -263,6 +268,8 @@ const tauriBackend: Backend = {
   aiSummary: (messageId) => invoke("ai_summary", { messageId }),
   aiRequests: (limit) => invoke("ai_requests", { limit }),
   aiRequest: (id) => invoke("ai_request", { id }),
+  setContactNotes: (address, notes) => invoke("set_contact_notes", { address, notes }),
+  contactsWithNotes: () => invoke("contacts_with_notes"),
 
   openLink: (url) => invoke("open_link", { url }),
   onChanged: (listener) => subscribe("mail-changed", listener),

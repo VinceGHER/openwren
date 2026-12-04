@@ -268,6 +268,7 @@ const settings = new Map<string, string>();
 // The preview has no model. Requests are answered with fixed text, so every AI screen can be looked at.
 const aiSent: AiSent[] = [];
 const aiSummaries = new Map<number, AiAnswer>();
+const contactNotes = new Map<string, string[]>([["laurence@contoso.example", ["Handles expenses and refunds", "Likes short mails, one request each"]]]);
 const aiHost = () => {
   try {
     return new URL(settings.get("ai_server") ?? "").hostname;
@@ -577,6 +578,12 @@ export const sampleBackend: Backend = {
   aiSummary: async (messageId) => aiSummaries.get(messageId) ?? null,
   aiRequests: async (limit) => ({ sent: aiSent.filter((s) => s.request.result === "sent").length, held: aiSent.filter((s) => s.request.result === "held").length, list: aiSent.map((s) => s.request).reverse().slice(0, limit) }),
   aiRequest: async (id) => aiSent.find((s) => s.request.id === id) ?? null,
+  setContactNotes: async (address, notes) => {
+    const kept = notes.map((n) => n.trim()).filter(Boolean);
+    if (kept.length) contactNotes.set(address.toLowerCase(), kept);
+    else contactNotes.delete(address.toLowerCase());
+  },
+  contactsWithNotes: async () => [...contactNotes].map(([address, notes]) => ({ address, name: messages.find((m) => m.fromAddress.toLowerCase() === address)?.fromName ?? "", notes })),
 
   openLink: async (url) => {
     window.open(url, "_blank", "noopener");

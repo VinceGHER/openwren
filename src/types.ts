@@ -299,3 +299,11 @@ export interface AiSent {
 
 /** One entry of the never-send list: mail it covers never goes to a model. */
 export type NeverSend = { kind: "sender" | "domain"; value: string } | { kind: "folder" | "account"; value: number };
+
+/** What the user wrote down about one address, for drafts and summaries to take into account. */
+export interface ContactNotes {
+  address: string;
+  /** The name mail from this address carries, when known. */
+  name: string;
+  notes: string[];
+}

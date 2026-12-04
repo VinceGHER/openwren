@@ -2102,7 +2102,9 @@ pub fn run() {
             ai::ai_run,
             ai::ai_summary,
             ai::ai_requests,
-            ai::ai_request
+            ai::ai_request,
+            ai::set_contact_notes,
+            ai::contacts_with_notes
         ])
         .build(tauri::generate_context!())
         .expect("error while starting OpenWren")
