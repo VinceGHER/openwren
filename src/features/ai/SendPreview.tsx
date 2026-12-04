@@ -68,9 +68,6 @@ export function SendPreview() {
         </div>
         {preview ? (
           <div className="mx-6 mt-4 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
-            <p className="selectable flex-none text-xs text-ink2">
-              <span className="text-ink">The instruction that goes with it:</span> {preview.instruction}
-            </p>
             <pre
               ref={edited}
               // Plain text only: nothing pasted in can bring markup along.
