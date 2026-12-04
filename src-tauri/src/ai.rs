@@ -20,6 +20,10 @@ use crate::{db, AppState};
 
 /// The keyring entry that holds the key of the user's model server.
 const KEY_ENTRY: &str = "ai-api-key";
+/// The keyring entry that holds the sign-in to OpenWren AI, the paid service.
+const TOKEN_ENTRY: &str = "openwren-ai-token";
+/// Where OpenWren AI lives. Its model routes speak the same format as any other server.
+const OPENWREN_AI: &str = "https://ai.openwren.app";
 /// A long conversation is cut to its latest messages, and each message to this many characters.
 const MESSAGES_SENT: usize = 8;
 const CHARS_PER_MESSAGE: usize = 4000;
@@ -125,12 +129,28 @@ pub struct Config {
     pub model: String,
     /// True once the user has read what these features send and switched them on.
     pub on: bool,
+    /// Set when requests go to OpenWren AI instead of a server the user entered:
+    /// where its model runs, "eu" or "us".
+    pub ours: Option<String>,
+}
+
+/// OpenWren AI's address. `OPENWREN_AI_URL` points a development build at a test copy of the service.
+fn service_base() -> String {
+    std::env::var("OPENWREN_AI_URL").ok().filter(|url| !url.trim().is_empty()).unwrap_or_else(|| OPENWREN_AI.into()).trim().trim_end_matches('/').to_string()
 }
 
 impl Config {
     pub fn load(conn: &Connection) -> Result<Config> {
         let setting = |key: &str| -> Result<String> { Ok(db::get_setting(conn, key)?.unwrap_or_default().trim().to_string()) };
-        Ok(Config { server: setting("ai_server")?, model: setting("ai_model")?, on: setting("ai_consent")? == "yes" })
+        let on = setting("ai_consent")? == "yes";
+        if setting("ai_provider")? != "openwren" {
+            return Ok(Config { server: setting("ai_server")?, model: setting("ai_model")?, on, ours: None });
+        }
+        let region = if setting("ai_region")? == "us" { "us" } else { "eu" };
+        // Without a sign-in there is no server to send to, so the features count as not set up.
+        let server = if setting("ai_account")?.is_empty() { String::new() } else { format!("{}/{region}/v1", service_base()) };
+        // The service chooses the model itself; the name only fills the field the format requires.
+        Ok(Config { server, model: "openwren-ai".into(), on, ours: Some(region.into()) })
     }
 
     pub fn complete(&self) -> bool {
@@ -139,7 +159,16 @@ impl Config {
 
     /// The server's name, as shown to the user wherever a request went.
     pub fn host(&self) -> String {
-        reqwest::Url::parse(&self.server).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default()
+        let host = reqwest::Url::parse(&self.server).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
+        match &self.ours {
+            Some(region) if !host.is_empty() => format!("{host} ({})", region.to_uppercase()),
+            _ => host,
+        }
+    }
+
+    /// What signs a request: the user's key for their own server, the sign-in for OpenWren AI.
+    async fn key(&self) -> Result<Option<String>> {
+        secret(if self.ours.is_some() { TOKEN_ENTRY } else { KEY_ENTRY }).await
     }
 }
 
@@ -430,6 +459,15 @@ pub async fn chat(config: &Config, key: Option<&str>, system: &str, user: &str) 
     if !status.is_success() {
         // The server's own words say more than a status number, such as which model it does not know.
         let said: String = json["error"]["message"].as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).take(200).collect();
+        if config.ours.is_some() {
+            return Err(Error(match status.as_u16() {
+                401 | 403 => "OpenWren AI no longer accepts this sign-in. Sign in again in Settings, AI.".into(),
+                402 => "Your OpenWren AI subscription is not running. Settings, AI shows how to start it again.".into(),
+                // Its own sentence, such as when a usage limit lifts.
+                _ if !said.is_empty() => said,
+                _ => format!("OpenWren AI answered {status}."),
+            }));
+        }
         let what = match status.as_u16() {
             401 | 403 => "The model server refused the key.".to_string(),
             404 => "The model server does not know this address or this model.".to_string(),
@@ -443,13 +481,103 @@ pub async fn chat(config: &Config, key: Option<&str>, system: &str, user: &str) 
     }
 }
 
-async fn api_key() -> Result<Option<String>> {
-    tokio::task::spawn_blocking(|| match keyring::Entry::new(crate::KEYRING_SERVICE, KEY_ENTRY).and_then(|entry| entry.get_password()) {
+/// A secret of the AI features from the system keyring, or None when it was never saved.
+async fn secret(entry: &'static str) -> Result<Option<String>> {
+    tokio::task::spawn_blocking(move || match keyring::Entry::new(crate::KEYRING_SERVICE, entry).and_then(|entry| entry.get_password()) {
         Ok(key) => Ok(Some(key)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(Error(format!("Could not read the key from the system keyring: {e}"))),
     })
     .await?
+}
+
+/// Save a secret in the system keyring; an empty one removes it.
+async fn keep_secret(entry: &'static str, value: String) -> Result<()> {
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let entry = keyring::Entry::new(crate::KEYRING_SERVICE, entry)?;
+        match value.trim() {
+            "" => match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(e) => Err(e.into()),
+            },
+            value => Ok(entry.set_password(value)?),
+        }
+    })
+    .await?
+    .map_err(|e| Error(format!("Could not save the key in the system keyring: {}", e.0)))
+}
+
+// ---------- OpenWren AI: the account ----------
+
+/// One request to the service's account routes. Returns the status and the JSON it answered.
+async fn service(method: reqwest::Method, path: &str, token: Option<&str>, body: Option<serde_json::Value>) -> Result<(u16, serde_json::Value)> {
+    let base = service_base();
+    endpoint(&base)?; // the same rule as for any server: https, or this computer
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).user_agent("OpenWren").redirect(reqwest::redirect::Policy::none()).build()?;
+    let mut request = client.request(method, format!("{base}{path}"));
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request.send().await.map_err(|e| Error(format!("Could not reach OpenWren AI: {e}")))?;
+    let status = response.status().as_u16();
+    Ok((status, serde_json::from_str(&response.text().await?).unwrap_or_default()))
+}
+
+/// The service's own sentence for a refusal, or a plain one when it sent none.
+fn service_refusal(status: u16, json: &serde_json::Value) -> Error {
+    let said: String = json["error"].as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).take(200).collect();
+    Error(if said.is_empty() { format!("OpenWren AI answered {status}.") } else { said })
+}
+
+/// Ask the service to mail a sign-in code. It answers the same for an address without an account.
+#[tauri::command]
+pub async fn ai_send_code(email: String) -> Result<()> {
+    let (status, json) = service(reqwest::Method::POST, "/api/code", None, Some(serde_json::json!({ "email": email.trim(), "purpose": "sign-in" }))).await?;
+    if status == 200 { Ok(()) } else { Err(service_refusal(status, &json)) }
+}
+
+/// Trade the mailed code for a sign-in, kept in the system keyring. Returns the account's address.
+#[tauri::command]
+pub async fn ai_sign_in(email: String, code: String) -> Result<String> {
+    let (status, json) = service(reqwest::Method::POST, "/api/token", None, Some(serde_json::json!({ "email": email.trim(), "code": code.trim() }))).await?;
+    let (Some(token), Some(address)) = (json["token"].as_str(), json["email"].as_str()) else { return Err(service_refusal(status, &json)) };
+    if status != 200 {
+        return Err(service_refusal(status, &json));
+    }
+    keep_secret(TOKEN_ENTRY, token.to_string()).await?;
+    Ok(address.to_string())
+}
+
+#[tauri::command]
+pub async fn ai_sign_out() -> Result<()> {
+    keep_secret(TOKEN_ENTRY, String::new()).await
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    email: String,
+    /// True while a trial or a paid subscription is running.
+    paid: bool,
+    used_today: u64,
+    used_this_week: u64,
+    daily_limit: u64,
+    weekly_limit: u64,
+}
+
+/// The account at the service, or None when this computer is not signed in (any more).
+#[tauri::command]
+pub async fn ai_account() -> Result<Option<Account>> {
+    let Some(token) = secret(TOKEN_ENTRY).await? else { return Ok(None) };
+    let (status, json) = service(reqwest::Method::GET, "/api/account", Some(&token), None).await?;
+    match status {
+        200 => Ok(Some(serde_json::from_value(json).map_err(|_| Error("OpenWren AI's answer could not be read.".into()))?)),
+        401 | 403 => Ok(None),
+        _ => Err(service_refusal(status, &json)),
+    }
 }
 
 // ---------- commands ----------
@@ -466,24 +594,13 @@ pub struct Status {
 #[tauri::command]
 pub async fn ai_status(state: State<'_, AppState>) -> Result<Status> {
     let config = Config::load(&db::lock(&state.db))?;
-    Ok(Status { configured: config.complete(), host: config.host(), has_key: api_key().await?.is_some() })
+    Ok(Status { configured: config.complete(), host: config.host(), has_key: secret(KEY_ENTRY).await?.is_some() })
 }
 
 /// Keep the server's key in the system keyring. An empty key removes it.
 #[tauri::command]
 pub async fn ai_set_key(key: String) -> Result<()> {
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let entry = keyring::Entry::new(crate::KEYRING_SERVICE, KEY_ENTRY)?;
-        match key.trim() {
-            "" => match entry.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(e) => Err(e.into()),
-            },
-            key => Ok(entry.set_password(key)?),
-        }
-    })
-    .await?
-    .map_err(|e| Error(format!("Could not save the key in the system keyring: {}", e.0)))
+    keep_secret(KEY_ENTRY, key).await
 }
 
 /// Send one short question that holds no mail, to check the server, the key and the model.
@@ -491,10 +608,13 @@ pub async fn ai_set_key(key: String) -> Result<()> {
 pub async fn ai_test(state: State<'_, AppState>) -> Result<String> {
     let config = Config::load(&db::lock(&state.db))?;
     if !config.complete() {
-        return Err(Error("Enter the server's address and a model first.".into()));
+        return Err(Error(if config.ours.is_some() { "Sign in to OpenWren AI first." } else { "Enter the server's address and a model first." }.into()));
     }
-    chat(&config, api_key().await?.as_deref(), "Answer with the single word: ready", "Are you there?").await?;
-    Ok(format!("{} answered with the model {}.", config.host(), config.model))
+    chat(&config, config.key().await?.as_deref(), "Answer with the single word: ready", "Are you there?").await?;
+    Ok(match &config.ours {
+        Some(region) => format!("OpenWren AI answered, from the {}.", region.to_uppercase()),
+        None => format!("{} answered with the model {}.", config.host(), config.model),
+    })
 }
 
 #[derive(Serialize)]
@@ -529,11 +649,11 @@ pub async fn ai_plan(state: State<'_, AppState>, question: String) -> Result<Sea
         (Config::load(&conn)?, mask)
     };
     if !config.complete() {
-        return Err(Error("Switch the AI features on and enter a model server in Settings, AI first.".into()));
+        return Err(Error("Switch the AI features on and choose a model in Settings, AI first.".into()));
     }
     let system = format!("You turn a question about a person's mailbox into a search. Answer with JSON only, in this form: {{\"words\": [], \"from\": \"\", \"after\": \"\", \"before\": \"\"}}. \"words\": up to 8 single words likely to stand in the mail that answers the question, including synonyms and the same words in other languages the mail may be written in. \"from\": the sender, only if the question names one. \"after\" and \"before\": days as YYYY-MM-DD, only if the question names a time. {ABOUT_THE_MAIL}");
     let user = mask.hide(&format!("Today is {}.\nThe question: {}", chrono::Local::now().format("%Y-%m-%d"), question.trim()));
-    let answer = chat(&config, api_key().await?.as_deref(), &system, &user).await?;
+    let answer = chat(&config, config.key().await?.as_deref(), &system, &user).await?;
     let listed = AiRequest { kind: "search".into(), subject: question.trim().chars().take(120).collect(), host: config.host(), result: "sent".into(), ..Default::default() };
     db::log_ai_request(&db::lock(&state.db), crate::now(), &listed, &format!("{system}\n\n{user}"))?;
     Ok(read_plan(&mask.show(&answer)))
@@ -592,9 +712,9 @@ pub async fn ai_run(state: State<'_, AppState>, request: Request, edited: Option
         (Config::load(&conn)?, prepared)
     };
     if !config.complete() {
-        return Err(Error("Switch the AI features on and enter a model server in Settings, AI first.".into()));
+        return Err(Error("Switch the AI features on and choose a model in Settings, AI first.".into()));
     }
-    let answer = chat(&config, api_key().await?.as_deref(), &prepared.system, &prepared.user).await?;
+    let answer = chat(&config, config.key().await?.as_deref(), &prepared.system, &prepared.user).await?;
     let text = prepared.mask.show(&answer);
     let conn = db::lock(&state.db);
     let listed = AiRequest { kind: prepared.kind.into(), subject: prepared.subject.clone(), host: config.host(), result: "sent".into(), ..Default::default() };
@@ -849,7 +969,7 @@ mod tests {
     async fn chat_sends_the_key_the_model_and_both_texts_and_reads_the_answer() {
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         let (server, got) = serve_once("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":" A short summary. "}}]}"#).await;
-        let config = Config { server, model: "small-model".into(), on: true };
+        let config = Config { server, model: "small-model".into(), on: true, ours: None };
         assert_eq!(chat(&config, Some("secret-key"), "Summarise.", "The mail.").await.unwrap(), "A short summary.");
         let request = got.await.unwrap();
         assert!(request.starts_with("POST /v1/chat/completions HTTP/1.1"));
@@ -857,11 +977,46 @@ mod tests {
         assert!(request.contains(r#""model":"small-model""#) && request.contains("Summarise.") && request.contains("The mail."));
     }
 
+    #[test]
+    fn openwren_ai_needs_a_sign_in_and_sends_to_the_chosen_region() {
+        let conn = crate::store::open_in_memory().unwrap();
+        for (key, value) in [("ai_consent", "yes"), ("ai_provider", "openwren"), ("ai_server", "https://other.example/v1"), ("ai_model", "other")] {
+            db::set_setting(&conn, key, value).unwrap();
+        }
+        let config = Config::load(&conn).unwrap();
+        assert!(!config.complete(), "not signed in yet");
+        db::set_setting(&conn, "ai_account", "ada@example.org").unwrap();
+        let config = Config::load(&conn).unwrap();
+        assert!(config.complete());
+        assert_eq!(config.server, "https://ai.openwren.app/eu/v1");
+        assert_eq!(config.host(), "ai.openwren.app (EU)");
+        db::set_setting(&conn, "ai_region", "us").unwrap();
+        let config = Config::load(&conn).unwrap();
+        assert_eq!(config.server, "https://ai.openwren.app/us/v1");
+        assert_eq!(config.host(), "ai.openwren.app (US)");
+        // Back on the user's own server, nothing of the service is used.
+        db::set_setting(&conn, "ai_provider", "own").unwrap();
+        let config = Config::load(&conn).unwrap();
+        assert_eq!((config.server.as_str(), config.ours), ("https://other.example/v1", None));
+    }
+
+    #[tokio::test]
+    async fn chat_gives_openwren_ai_its_own_sentences() {
+        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        let ours = |server| Config { server, model: "openwren-ai".into(), on: true, ours: Some("eu".into()) };
+        let (server, _got) = serve_once("402 Payment Required", r#"{"error":{"message":"This account has no running subscription."}}"#).await;
+        assert!(chat(&ours(server), Some("token"), "s", "u").await.unwrap_err().0.starts_with("Your OpenWren AI subscription is not running."));
+        let (server, _got) = serve_once("429 Too Many Requests", r#"{"error":{"message":"This account has reached its usage limit. It can be used again on 2026-12-05 (UTC)."}}"#).await;
+        assert_eq!(chat(&ours(server), Some("token"), "s", "u").await.unwrap_err().0, "This account has reached its usage limit. It can be used again on 2026-12-05 (UTC).");
+        let (server, _got) = serve_once("401 Unauthorized", r#"{"error":{"message":"Sign in to OpenWren AI again."}}"#).await;
+        assert!(chat(&ours(server), Some("token"), "s", "u").await.unwrap_err().0.starts_with("OpenWren AI no longer accepts this sign-in."));
+    }
+
     #[tokio::test]
     async fn chat_says_what_the_server_refused() {
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         let (server, _got) = serve_once("401 Unauthorized", r#"{"error":{"message":"Incorrect API key provided."}}"#).await;
-        let error = chat(&Config { server, model: "m".into(), on: true }, None, "s", "u").await.unwrap_err();
+        let error = chat(&Config { server, model: "m".into(), on: true, ours: None }, None, "s", "u").await.unwrap_err();
         assert_eq!(error.0, "The model server refused the key. It said: Incorrect API key provided.");
     }
 }

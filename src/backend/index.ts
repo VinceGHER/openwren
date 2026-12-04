@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   Account,
   AccountUpdate,
+  AiAccount,
   AiAnswer,
   AiPreview,
   AiRequestInput,
@@ -164,6 +165,13 @@ export interface Backend {
   aiSetKey(key: string): Promise<void>;
   /** Sends one short question that holds no mail, to check the server, the key and the model. */
   aiTest(): Promise<string>;
+  /** OpenWren AI: mail a sign-in code to the address. */
+  aiSendCode(email: string): Promise<void>;
+  /** OpenWren AI: sign in with the mailed code. Returns the account's address. */
+  aiSignIn(email: string, code: string): Promise<string>;
+  aiSignOut(): Promise<void>;
+  /** OpenWren AI: the account, or null when this computer is not signed in. */
+  aiAccount(): Promise<AiAccount | null>;
   /** Sends a question alone, without any mail, and returns what to search the mailbox for. */
   aiPlan(question: string): Promise<SearchPlan>;
   /** What a request would send. Sends nothing. */
@@ -266,6 +274,10 @@ const tauriBackend: Backend = {
   aiStatus: () => invoke("ai_status"),
   aiSetKey: (key) => invoke("ai_set_key", { key }),
   aiTest: () => invoke("ai_test"),
+  aiSendCode: (email) => invoke("ai_send_code", { email }),
+  aiSignIn: (email, code) => invoke("ai_sign_in", { email, code }),
+  aiSignOut: () => invoke("ai_sign_out"),
+  aiAccount: () => invoke("ai_account"),
   aiPlan: (question) => invoke("ai_plan", { question }),
   aiPreview: (request) => invoke("ai_preview", { request }),
   aiRun: (request, edited) => invoke("ai_run", { request, edited: edited ?? null }),

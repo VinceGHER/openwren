@@ -270,6 +270,7 @@ const aiSent: AiSent[] = [];
 const aiSummaries = new Map<number, AiAnswer>();
 const contactNotes = new Map<string, string[]>([["laurence@contoso.example", ["Handles expenses and refunds", "Likes short mails, one request each"]]]);
 const aiHost = () => {
+  if (settings.get("ai_provider") === "openwren") return `ai.openwren.app (${(settings.get("ai_region") ?? "eu").toUpperCase()})`;
   try {
     return new URL(settings.get("ai_server") ?? "").hostname;
   } catch {
@@ -554,12 +555,25 @@ export const sampleBackend: Backend = {
     settings.set(key, value);
   },
 
-  aiStatus: async () => ({ configured: !!settings.get("ai_server") && !!settings.get("ai_model"), host: aiHost(), hasKey: settings.has("ai_key") }),
+  aiStatus: async () => ({ configured: settings.get("ai_provider") === "openwren" ? !!settings.get("ai_account") : !!settings.get("ai_server") && !!settings.get("ai_model"), host: aiHost(), hasKey: settings.has("ai_key") }),
   aiSetKey: async (key) => {
     if (key.trim()) settings.set("ai_key", "set");
     else settings.delete("ai_key");
   },
-  aiTest: async () => `${aiHost() || "The sample server"} answered with the model ${settings.get("ai_model") ?? ""}.`,
+  aiTest: async () => (settings.get("ai_provider") === "openwren" ? `OpenWren AI answered, from the ${(settings.get("ai_region") ?? "eu").toUpperCase()}.` : `${aiHost() || "The sample server"} answered with the model ${settings.get("ai_model") ?? ""}.`),
+  aiSendCode: async (email) => {
+    if (!email.includes("@")) throw new Error("Enter an email address.");
+  },
+  // The preview accepts any six digits.
+  aiSignIn: async (email, code) => {
+    if (!/^\d{6}$/.test(code.trim())) throw new Error("That code is not right, or it has run out. Ask for a new one.");
+    settings.set("ai_token", "set");
+    return email.trim().toLowerCase();
+  },
+  aiSignOut: async () => {
+    settings.delete("ai_token");
+  },
+  aiAccount: async () => (settings.has("ai_token") ? { email: settings.get("ai_account") ?? "you@example.org", paid: true, usedToday: 412_000, usedThisWeek: 1_362_000, dailyLimit: 1_500_000, weeklyLimit: 5_000_000 } : null),
   aiPlan: async (question) => {
     const id = aiSent.length + 1;
     aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: "search", subject: question, host: aiHost(), result: "sent", reason: "" }, text: `The question: ${question}` });

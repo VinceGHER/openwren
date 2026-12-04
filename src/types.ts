@@ -287,6 +287,17 @@ export interface AiStatus {
   hasKey: boolean;
 }
 
+/** The account at OpenWren AI, the paid service. */
+export interface AiAccount {
+  email: string;
+  /** True while a trial or a paid subscription is running. */
+  paid: boolean;
+  usedToday: number;
+  usedThisWeek: number;
+  dailyLimit: number;
+  weeklyLimit: number;
+}
+
 /** One request to a model, as listed in Settings. */
 export interface AiRequestRow {
   id: number;

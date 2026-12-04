@@ -8,6 +8,11 @@ describe("aiOn", () => {
     expect(aiOn({ ai_server: "https://api.example.com/v1", ai_model: "small" }, "summaries")).toBe(false);
     expect(aiOn({ ai_consent: "yes", ai_server: "https://api.example.com/v1", ai_model: "small" }, "summaries")).toBe(true);
   });
+  it("with OpenWren AI, is on once signed in, whatever server was entered before", () => {
+    expect(aiOn({ ai_consent: "yes", ai_provider: "openwren", ai_server: "https://api.example.com/v1", ai_model: "small" }, "summaries")).toBe(false);
+    expect(aiOn({ ai_consent: "yes", ai_provider: "openwren", ai_account: "ada@example.org" }, "summaries")).toBe(true);
+    expect(aiOn({ ai_consent: "yes", ai_provider: "own", ai_account: "ada@example.org" }, "summaries")).toBe(false);
+  });
   it("follows the switch of each feature", () => {
     const settings = { ai_consent: "yes", ai_server: "https://api.example.com/v1", ai_model: "small", ai_write: "off" };
     expect(aiOn(settings, "write")).toBe(false);
