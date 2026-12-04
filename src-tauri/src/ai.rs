@@ -61,7 +61,62 @@ pub enum Request {
     /// Selected text, changed as the instruction says.
     Rewrite { text: String, instruction: String },
     /// A question, answered from the mail on this computer that matches it best.
-    Ask { question: String },
+    Ask {
+        question: String,
+        /// What to search for, as the model worked it out from the question alone (`ai_plan`).
+        #[serde(default)]
+        plan: SearchPlan,
+    },
+}
+
+/// How to search the mailbox for a question: the model's reading of the question, which
+/// holds no mail. Everything in it is optional; the question's own words are always searched too.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SearchPlan {
+    /// Words likely to stand in the mail: the question's, their synonyms and translations.
+    pub words: Vec<String>,
+    /// A sender the question names.
+    pub from: String,
+    /// Days, as YYYY-MM-DD, when the question names a time.
+    pub after: String,
+    pub before: String,
+}
+
+/// The plan in a model's answer. It should be JSON alone, but a model may wrap it in words;
+/// what cannot be read, or looks wrong, is left out.
+fn read_plan(answer: &str) -> SearchPlan {
+    let json = match (answer.find('{'), answer.rfind('}')) {
+        (Some(start), Some(end)) if start < end => &answer[start..=end],
+        _ => return SearchPlan::default(),
+    };
+    let plan: SearchPlan = serde_json::from_str(json).unwrap_or_default();
+    let day = |text: &str| if chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").is_ok() { text.trim().to_string() } else { String::new() };
+    let short = |text: &str, most: usize| text.trim().chars().take(most).collect::<String>();
+    SearchPlan { words: plan.words.iter().map(|word| short(word, 40)).filter(|word| !word.is_empty()).take(8).collect(), from: short(&plan.from, 60), after: day(&plan.after), before: day(&plan.before) }
+}
+
+/// Unix seconds at the start of a YYYY-MM-DD day, UTC.
+fn day_start(day: &str) -> Option<i64> {
+    Some(chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
+}
+
+/// The part of `text` to send for a question: `size` characters around the first of `words`
+/// found in it, so a long message gives its relevant lines and not just its opening.
+fn passage(text: &str, words: &[String], size: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= size {
+        return text.to_string();
+    }
+    let lower: Vec<char> = text.to_lowercase().chars().collect();
+    let first = words.iter().filter_map(|word| {
+        let word: Vec<char> = word.to_lowercase().chars().collect();
+        if word.is_empty() { None } else { lower.windows(word.len()).position(|window| window == word.as_slice()) }
+    });
+    // A quarter of the passage comes before the match, for the sentence it stands in.
+    let start = first.min().unwrap_or(0).saturating_sub(size / 4).min(chars.len() - size);
+    let cut: String = chars[start..start + size].iter().collect();
+    format!("{}{cut}{}", if start > 0 { "… " } else { "" }, if start + size < chars.len() { " …" } else { "" })
 }
 
 /// The user's model server.
@@ -279,18 +334,32 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                 sources: Vec::new(),
             }
         }
-        Request::Ask { question } => {
+        Request::Ask { question, plan } => {
             let question = question.trim();
+            // The question's own words always count; the plan adds what the mail may call the same thing.
+            let mut words = keywords(question);
+            for word in &plan.words {
+                let word = word.to_lowercase();
+                if !words.contains(&word) {
+                    words.push(word);
+                }
+            }
+            let (after, before) = (day_start(&plan.after), day_start(&plan.before).map(|day| day + 86_400));
+            let mut found = db::search_ranked(conn, &words, &plan.from, after, before, 3 * MESSAGES_ASKED as u32)?;
+            // A sender the model made up finds nothing: look again without it.
+            if found.is_empty() && !plan.from.trim().is_empty() {
+                found = db::search_ranked(conn, &words, "", after, before, 3 * MESSAGES_ASKED as u32)?;
+            }
             let never = never_send(conn)?;
             let mut sources = Vec::new();
             let mut parts = Vec::new();
             // More are looked at than are used: some may be held back by the rules.
-            for m in db::search_ranked(conn, &keywords(question), 3 * MESSAGES_ASKED as u32)? {
+            for m in found {
                 let detail = db::message_detail(conn, m.id)?;
                 let types: Vec<String> = detail.attachments.iter().map(|a| a.mime_type.clone()).collect();
                 let warned = guard::sender_check_failed(m.auth.as_deref().unwrap_or(""), db::auth_server(conn, m.account_id)?.as_deref());
                 let mail = guard::Mail { from_address: &m.from_address, account_id: m.account_id, folder_id: m.folder_id, subject: &m.subject, plain: &detail.plain, attachment_types: &types, warned };
-                let text: String = guard::trim(&detail.plain).chars().take(CHARS_PER_SOURCE).collect();
+                let text = passage(&guard::trim(&detail.plain), &words, CHARS_PER_SOURCE);
                 if guard::held_back(&mail, &never).is_some() || text.is_empty() {
                     continue;
                 }
@@ -430,6 +499,28 @@ pub struct Preview {
     text: String,
     /// Why nothing would be sent.
     held: Option<String>,
+}
+
+/// Work out what to search for from a question alone: one request that holds the question
+/// and no mail. A model that answers something else gives an empty plan, and the question's
+/// own words are searched.
+#[tauri::command]
+pub async fn ai_plan(state: State<'_, AppState>, question: String) -> Result<SearchPlan> {
+    let (config, mut mask) = {
+        let conn = db::lock(&state.db);
+        let mut mask = Mask::default();
+        mask.add_names(db::known_names(&conn)?);
+        (Config::load(&conn)?, mask)
+    };
+    if !config.complete() {
+        return Err(Error("Switch the AI features on and enter a model server in Settings, AI first.".into()));
+    }
+    let system = format!("You turn a question about a person's mailbox into a search. Answer with JSON only, in this form: {{\"words\": [], \"from\": \"\", \"after\": \"\", \"before\": \"\"}}. \"words\": up to 8 single words likely to stand in the mail that answers the question, including synonyms and the same words in other languages the mail may be written in. \"from\": the sender, only if the question names one. \"after\" and \"before\": days as YYYY-MM-DD, only if the question names a time. {ABOUT_THE_MAIL}");
+    let user = mask.hide(&format!("Today is {}.\nThe question: {}", chrono::Local::now().format("%Y-%m-%d"), question.trim()));
+    let answer = chat(&config, api_key().await?.as_deref(), &system, &user).await?;
+    let listed = AiRequest { kind: "search".into(), subject: question.trim().chars().take(120).collect(), host: config.host(), result: "sent".into(), ..Default::default() };
+    db::log_ai_request(&db::lock(&state.db), crate::now(), &listed, &format!("{system}\n\n{user}"))?;
+    Ok(read_plan(&mask.show(&answer)))
 }
 
 /// What a request would send, without sending or listing it.
@@ -623,7 +714,17 @@ mod tests {
             conn.execute("INSERT INTO search_index (rowid, subject, sender, recipients, body) VALUES (?1, ?2, 'Laurence', '', ?3)", params![id, subject, plain]).unwrap();
         }
         assert_eq!(keywords("When are the expense reports due?"), ["expense", "reports", "due"]);
-        let prepared = prepare(&conn, &Request::Ask { question: "Where do I send the expense reports?".into() }).unwrap();
+        let ask = |question: &str, plan: SearchPlan| Request::Ask { question: question.into(), plan };
+        // The question's words find nothing; the plan's words do.
+        assert!(prepare(&conn, &ask("Whom do I ring about it?", SearchPlan::default())).unwrap().held.is_some());
+        let planned = prepare(&conn, &ask("Whom do I ring about it?", SearchPlan { words: vec!["Call".into(), "unclear".into()], ..Default::default() })).unwrap();
+        assert_eq!(planned.sources.iter().map(|m| m.id).collect::<Vec<_>>(), [2]);
+        // A sender that matches narrows; one that matches nobody is dropped; a time outside the mail finds nothing.
+        let from = |from: &str| SearchPlan { from: from.into(), ..Default::default() };
+        assert_eq!(prepare(&conn, &ask("expense reports", from("Laurence"))).unwrap().sources.len(), 2);
+        assert_eq!(prepare(&conn, &ask("expense reports", from("Nobody"))).unwrap().sources.len(), 2);
+        assert!(prepare(&conn, &ask("expense reports", SearchPlan { after: "2020-01-01".into(), ..Default::default() })).unwrap().held.is_some());
+        let prepared = prepare(&conn, &ask("Where do I send the expense reports?", SearchPlan::default())).unwrap();
         assert!(prepared.held.is_none());
         assert_eq!(prepared.sources.len(), 2);
         assert!(prepared.user.starts_with("The question: Where do I send the expense reports?"));
@@ -631,9 +732,28 @@ mod tests {
         assert!(prepared.user.contains("[EMAIL_1]") && !prepared.user.contains("contoso.example"));
 
         db::set_setting(&conn, "ai_never_send", r#"[{"kind":"account","value":1}]"#).unwrap();
-        let prepared = prepare(&conn, &Request::Ask { question: "Where do I send the expense reports?".into() }).unwrap();
+        let prepared = prepare(&conn, &ask("Where do I send the expense reports?", SearchPlan::default())).unwrap();
         assert!(prepared.held.unwrap().starts_with("No mail on this computer that may be sent"));
-        assert!(prepare(&conn, &Request::Ask { question: "what about the weather".into() }).unwrap().held.is_some());
+        assert!(prepare(&conn, &ask("what about the weather", SearchPlan::default())).unwrap().held.is_some());
+    }
+
+    #[test]
+    fn a_search_plan_is_read_from_what_a_model_answers() {
+        let plan = read_plan(r#"{"words": ["payout", "Auszahlung", " transfer "], "from": "Stripe", "after": "2026-11-01", "before": "next week"}"#);
+        assert_eq!(plan, SearchPlan { words: vec!["payout".into(), "Auszahlung".into(), "transfer".into()], from: "Stripe".into(), after: "2026-11-01".into(), before: String::new() });
+        assert_eq!(read_plan("Sure! Here is the search:\n```json\n{\"words\": [\"receipts\"]}\n```\nHope it helps.").words, ["receipts"]);
+        assert_eq!(read_plan("I cannot help with that."), SearchPlan::default());
+        assert_eq!(read_plan(r#"{"words": "not a list"}"#), SearchPlan::default());
+        assert_eq!(read_plan(&format!(r#"{{"words": [{}]}}"#, vec![r#""w""#; 20].join(","))).words.len(), 8);
+    }
+
+    #[test]
+    fn a_long_message_gives_the_lines_around_the_match() {
+        let text = format!("{}The payout arrives on Thursday.{}", "Intro. ".repeat(100), " Outro.".repeat(100));
+        let cut = passage(&text, &["PAYOUT".into()], 80);
+        assert!(cut.starts_with("… ") && cut.ends_with(" …") && cut.contains("The payout arrives on Thursday."), "{cut}");
+        assert_eq!(passage("Short.", &["payout".into()], 80), "Short.");
+        assert!(passage(&text, &["absent".into()], 80).starts_with("Intro. Intro."));
     }
 
     #[test]

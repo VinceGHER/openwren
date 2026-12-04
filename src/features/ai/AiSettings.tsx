@@ -9,7 +9,7 @@ import type { AiRequests, AiStatus, Contact, ContactNotes, NeverSend } from "../
 
 const note = "mb-4 -mt-2 text-[13px] text-ink2";
 const heading = "mb-1 font-semibold";
-const KINDS: Record<string, string> = { summary: "Summary", reply: "Reply draft", draft: "New mail", rewrite: "Rewrite", ask: "Answer" };
+const KINDS: Record<string, string> = { summary: "Summary", reply: "Reply draft", draft: "New mail", rewrite: "Rewrite", ask: "Answer", search: "Search plan" };
 
 function OnOff({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -136,7 +136,7 @@ function Model() {
       <OnOff label="Write and rewrite" on={settings.ai_write !== "off"} onChange={(on) => void setSetting("ai_write", on ? "on" : "off")} />
       <p className={note}>A draft from a short note with "Write for me", and a change to text you select while writing. You always press Send yourself.</p>
       <OnOff label="Ask your mailbox" on={settings.ai_ask !== "off"} onChange={(on) => void setSetting("ai_ask", on ? "on" : "off")} />
-      <p className={note}>Three words or more in the search box are read as a question, asked when you press Enter. The search runs on this computer; only the few messages it finds go to the model.</p>
+      <p className={note}>Three words or more in the search box are read as a question, asked when you press Enter. First the question alone goes to the model, which says what to search for. The search runs on this computer; only the few messages it finds go to the model for the answer.</p>
       <Button onClick={() => void setSetting("ai_consent", "no")}>Switch the AI features off</Button>
     </>
   );

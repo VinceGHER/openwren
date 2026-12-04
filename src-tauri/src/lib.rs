@@ -2098,6 +2098,7 @@ pub fn run() {
             ai::ai_status,
             ai::ai_set_key,
             ai::ai_test,
+            ai::ai_plan,
             ai::ai_preview,
             ai::ai_run,
             ai::ai_summary,

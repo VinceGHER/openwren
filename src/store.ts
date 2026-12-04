@@ -885,7 +885,10 @@ export const useStore = create<State>((set, get) => {
       set({ query: asked, answer: { question: asked, busy: true, result: null } });
       let result: AiAnswer | null = null;
       try {
-        result = await get().runAi({ kind: "ask", question: asked });
+        // First the question alone, so the model can say what to search for; then the search, here.
+        const plan = await backend.aiPlan(asked);
+        if (get().answer?.question !== asked) return;
+        result = await get().runAi({ kind: "ask", question: asked, plan });
       } catch (e) {
         get().showToast(errorText(e));
       }

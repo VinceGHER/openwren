@@ -239,13 +239,22 @@ export interface Flags {
   pinned?: boolean;
 }
 
+/** How to search the mailbox for a question, as the model worked it out from the question alone. */
+export interface SearchPlan {
+  words: string[];
+  from: string;
+  /** Days as YYYY-MM-DD, or empty. */
+  after: string;
+  before: string;
+}
+
 /** What is asked of a model. The engine builds the text that is sent. */
 export type AiRequestInput =
   | { kind: "summary"; messageId: number; warned: boolean }
   | { kind: "reply"; messageId: number; note: string; warned: boolean; signed: boolean }
   | { kind: "draft"; accountId: number; to: string; note: string; signed: boolean }
   | { kind: "rewrite"; text: string; instruction: string }
-  | { kind: "ask"; question: string };
+  | { kind: "ask"; question: string; plan?: SearchPlan };
 
 export interface AiAnswer {
   text: string;
@@ -278,7 +287,7 @@ export interface AiRequestRow {
   id: number;
   /** Unix seconds. */
   at: number;
-  kind: "summary" | "reply" | "draft" | "rewrite" | "ask";
+  kind: "summary" | "reply" | "draft" | "rewrite" | "ask" | "search";
   subject: string;
   host: string;
   result: "sent" | "held";

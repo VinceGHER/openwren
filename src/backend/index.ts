@@ -10,6 +10,7 @@ import type {
   AiSent,
   AiStatus,
   ContactNotes,
+  SearchPlan,
   Contact,
   Flags,
   Folder,
@@ -163,6 +164,8 @@ export interface Backend {
   aiSetKey(key: string): Promise<void>;
   /** Sends one short question that holds no mail, to check the server, the key and the model. */
   aiTest(): Promise<string>;
+  /** Sends a question alone, without any mail, and returns what to search the mailbox for. */
+  aiPlan(question: string): Promise<SearchPlan>;
   /** What a request would send. Sends nothing. */
   aiPreview(request: AiRequestInput): Promise<AiPreview>;
   /** Sends a request to the model and lists it. */
@@ -263,6 +266,7 @@ const tauriBackend: Backend = {
   aiStatus: () => invoke("ai_status"),
   aiSetKey: (key) => invoke("ai_set_key", { key }),
   aiTest: () => invoke("ai_test"),
+  aiPlan: (question) => invoke("ai_plan", { question }),
   aiPreview: (request) => invoke("ai_preview", { request }),
   aiRun: (request) => invoke("ai_run", { request }),
   aiSummary: (messageId) => invoke("ai_summary", { messageId }),

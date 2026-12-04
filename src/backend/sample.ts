@@ -280,7 +280,7 @@ const aiHost = () => {
 function aiPrepare(request: AiRequestInput): { subject: string; text: string; held: string | null; sources?: MessageSummary[] } {
   if (request.kind === "draft") return { subject: request.note, text: `The writer's note: ${request.note}\nTo: ${request.to.replace(/[^\s<>]+@[^\s<>]+/g, "[EMAIL_1]")}`, held: null };
   if (request.kind === "ask") {
-    const words = request.question.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+    const words = request.plan?.words ?? request.question.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
     const found = messages.filter((m) => words.some((w) => `${m.subject} ${m.plain} ${m.fromName}`.toLowerCase().includes(w))).slice(0, 3);
     if (found.length === 0) return { subject: request.question, text: "", held: "No mail on this computer that may be sent matches this question, so nothing was sent.", sources: [] };
     return { subject: request.question, text: `The question: ${request.question}\n\nThe mail:\n\n${found.map((m, i) => `[${i + 1}] From: ${m.fromName}\nSubject: ${m.subject}\n\n${m.plain}`).join("\n\n---\n\n")}`, held: null, sources: found.map(named) };
@@ -560,6 +560,11 @@ export const sampleBackend: Backend = {
     else settings.delete("ai_key");
   },
   aiTest: async () => `${aiHost() || "The sample server"} answered with the model ${settings.get("ai_model") ?? ""}.`,
+  aiPlan: async (question) => {
+    const id = aiSent.length + 1;
+    aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: "search", subject: question, host: aiHost(), result: "sent", reason: "" }, text: `The question: ${question}` });
+    return { words: question.toLowerCase().split(/\W+/).filter((w) => w.length > 3), from: "", after: "", before: "" };
+  },
   aiPreview: async (request) => {
     const { text, held } = aiPrepare(request);
     return { host: aiHost(), text: held ? "" : text, held };

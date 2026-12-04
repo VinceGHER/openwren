@@ -4,7 +4,7 @@ import { Button, IconButton } from "../../components/ui";
 import { longTime } from "../../lib/dates";
 import { useStore } from "../../store";
 
-const KINDS: Record<string, string> = { summary: "a summary", reply: "a reply draft", draft: "a new mail", rewrite: "a rewrite", ask: "an answer" };
+const KINDS: Record<string, string> = { summary: "a summary", reply: "a reply draft", draft: "a new mail", rewrite: "a rewrite", ask: "an answer", search: "a search plan" };
 
 /** The text with its placeholders, such as [EMAIL_1], set off, so it is plain what was hidden. */
 function Masked({ text }: { text: string }) {
