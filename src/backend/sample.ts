@@ -292,7 +292,7 @@ function aiPrepare(request: AiRequestInput): { subject: string; text: string; he
   const listed = neverSendList(settings.get("ai_never_send")).find(
     (n) => (n.kind === "sender" && n.value === m.fromAddress.toLowerCase()) || (n.kind === "domain" && (domain === n.value || domain.endsWith(`.${n.value}`))) || (n.kind === "folder" && n.value === m.folderId) || (n.kind === "account" && n.value === m.accountId),
   );
-  const held = listed ? `${listed.kind === "sender" || listed.kind === "domain" ? listed.value : listed.kind === "folder" ? "This folder" : "This account"} is on your never-send list, so nothing from this message goes to a model.` : request.warned ? "This message carries a warning, so AI features are disabled." : null;
+  const held = listed ? `${listed.kind === "sender" || listed.kind === "domain" ? listed.value : listed.kind === "folder" ? "This folder" : "This account"} is on your never-send list, so AI features are disabled.` : request.warned ? "This message carries a warning, so AI features are disabled." : null;
   const body = m.plain.replace(/[^\s<>]+@[^\s<>]+\.[a-z]+/gi, "[EMAIL_1]");
   const note = request.kind === "reply" ? `The writer's note: ${request.note}\n\n` : "";
   return { subject: m.subject, text: `${note}From: ${m.fromName}\nSubject: ${m.subject}\n\n${body}`, held };

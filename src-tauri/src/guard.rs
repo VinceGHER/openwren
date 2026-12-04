@@ -64,16 +64,16 @@ pub fn held_back(mail: &Mail, never: &[Never]) -> Option<String> {
             Never::Account(id) => (*id == mail.account_id).then(|| "This account".to_string()),
         };
         if let Some(what) = listed {
-            return Some(format!("{what} is on your never-send list, so nothing from this message goes to a model."));
+            return Some(format!("{what} is on your never-send list, so AI features are disabled."));
         }
     }
     if mail.plain.contains("-----BEGIN PGP MESSAGE-----") || mail.attachment_types.iter().any(|t| matches!(t.to_lowercase().as_str(), "application/pkcs7-mime" | "application/x-pkcs7-mime" | "application/pgp-encrypted")) {
-        return Some("This message is encrypted, so it is not sent to a model.".into());
+        return Some("This message is encrypted, so AI features are disabled.".into());
     }
     // A code is only worth something for a few minutes, but the mail that carries it should not travel at all.
     let start: String = mail.plain.chars().take(2000).collect();
     if codes().is_match(mail.subject) || codes().is_match(&start) {
-        return Some("This message holds a sign-in code or a password reset, so it is not sent to a model.".into());
+        return Some("This message holds a sign-in code or a password reset, so AI features are disabled.".into());
     }
     if mail.warned {
         return Some("This message carries a warning, so AI features are disabled.".into());
