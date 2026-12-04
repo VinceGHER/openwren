@@ -32,7 +32,7 @@ it keeps OpenWren free and maintained.
 
 ## Why OpenWren
 
-- **Free.** No price, no account with us, no ads.
+- **Free.** No price, no account with us, no ads. (The AI features can use a model you bring, or OpenWren AI, an optional paid service that has an account.)
 - **Open source.** Apache-2.0. Every line is public: read it, build it, fork it.
 - **Built because I could not find an email client for Linux that I liked.** I wanted
   something modern, fast and private, so I wrote it.
@@ -288,7 +288,9 @@ A short welcome adds your first account and lets you pick the theme, text size a
 
 OpenWren has no server of its own that sees your mail. It talks to your mail
 servers, and to nobody else unless you ask (showing remote images, signing in
-with Google, unsubscribing).
+with Google, unsubscribing). The AI features, off until you switch them on,
+send the text you ask about to the model you chose: your own server, or
+OpenWren AI, a paid service whose server passes the text on and stores none of it.
 
 Two requests go to the project itself, both set in Settings → Privacy:
 
@@ -393,6 +395,8 @@ reporting a vulnerability privately.
 
 ## Licence
 
-[Apache-2.0](LICENSE). The name "OpenWren" and the logo are not covered by it;
+[Apache-2.0](LICENSE), except the `service/` folder (the OpenWren AI service),
+which is [AGPL-3.0](service/LICENSE). The app only talks to that service over
+the network and contains none of its code. The name "OpenWren" and the logo are not covered by either licence;
 see [TRADEMARKS.md](TRADEMARKS.md). Third-party components are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

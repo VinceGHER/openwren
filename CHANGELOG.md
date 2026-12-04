@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings, AI offers a second way to get a model: OpenWren AI, a paid service with nothing to set up ($12 a month, 3 days free), next to your own server and key. You sign in with a code mailed to your address, choose whether the model runs in the EU or the US, and see your subscription and usage there. The rules, the masking, the preview and the list of requests work the same for both. PRIVACY.md says what the service keeps (an address, a paid flag, a token count per day) and what it does not (your text).
 - A reply now shows the message you are answering as quoted text under your own, so you can shorten it, answer between its lines or remove it before sending. Before, the original was added unseen below your text. The quote is the message's text, without its pictures and layout.
 - A conversation can be summarised by a model of your choice. It is off until you enter a server that speaks the OpenAI API, with your own key, in Settings, AI; the key is kept in the system keyring. Nothing is sent until you click "Summarise" above a message, and you are shown the exact text first.
 - With a model entered in Settings, AI, the reply box and the composer have "Write for me": type a short note and get a draft, which you can change, discard or ask for again. Selecting text while writing offers "Shorter", "Friendlier", "More formal", "Fix spelling" or your own instruction; the suggestion is shown beside your text and replaces it only when you press "Keep". Nothing is mailed until you press Send.
