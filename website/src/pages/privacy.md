@@ -100,7 +100,7 @@ OpenWren can summarise a conversation, draft a reply or a new mail from a short 
 
 OpenWren AI is a subscription for people who do not want to set up a model server. It is the only part of OpenWren that has an account and a server of ours. If you do not subscribe, none of this applies to you.
 
-- **What the service keeps.** Your email address; whether your subscription is running; how many tokens you used on each of the last 8 days, as one number a day; and a sign-in code for up to 10 minutes, in a form that cannot be read back. There is no password.
+- **What the service keeps.** Your email address; whether your subscription is running; how many tokens you used on each day, as one number a day, for the usage limits and for statistics on how much the service is used, kept until you delete the account; and a sign-in code for up to 10 minutes, in a form that cannot be read back. There is no password.
 - **What it does not keep.** The text you send and the answers, your requests, the address of your computer, and the region you chose. The text is in the service's memory for the one request and is written to no database and no log.
 - **The path of your text.** After the rules and masking above, on your computer, the text goes to `ai.openwren.app`, which checks your subscription and your usage and passes the text to the model: Claude Haiku on Amazon Bedrock, in the EU or in the US as you chose in Settings, with Amazon's data retention switched off.
 - **Who else is involved.** Amazon Web Services runs the model and delivers the mail with your sign-in code. Cloudflare runs the service and holds its database in the EU. Polar sells the subscription as merchant of record and holds your name, email address, billing address and what it needs of your card.

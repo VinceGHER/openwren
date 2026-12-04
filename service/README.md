@@ -17,7 +17,7 @@ Three tables, in `migrations/0001_accounts.sql`:
 |---------|-------|
 | `users` | An id, the email address, whether a subscription is running, and a number that "Sign out everywhere" raises |
 | `codes` | One waiting sign-in code per address, as an HMAC, for 10 minutes at most |
-| `usage` | Tokens used per account per day, for the last 8 days |
+| `usage` | Tokens used per account per day: one number a day, kept until the account is deleted |
 
 Not stored: a password (there is none), the text sent to the model, the
 answers, the requests, IP addresses, the region chosen. Workers logs are

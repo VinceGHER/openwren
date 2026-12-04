@@ -9,9 +9,6 @@ export function shift(day: string, days: number): string {
   return utcDay(date);
 }
 
-/** Usage rows are kept this many days: the week the limit looks at, and one to spare. */
-export const KEEP_DAYS = 8;
-
 export interface Limits {
   daily: number;
   weekly: number;

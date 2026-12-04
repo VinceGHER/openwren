@@ -467,11 +467,11 @@ describe("the model", () => {
     expect((await ask(token)).status).toBe(429);
   });
 
-  it("drops usage older than eight days when it writes today's", async () => {
+  it("keeps earlier days' usage, which is not counted against the limits", async () => {
     const token = await appToken();
-    db.prepare("INSERT INTO usage (day, user_id, tokens) VALUES ('2026-11-26', ?, 5), ('2026-11-27', ?, 5)").run(ADA, ADA);
-    await ask(token);
-    expect(usage().map((row) => row.day)).toEqual(["2026-11-27", "2026-12-04"]);
+    db.prepare("INSERT INTO usage (day, user_id, tokens) VALUES ('2026-10-01', ?, 999999)").run(ADA);
+    expect((await ask(token)).status).toBe(200);
+    expect(usage().map((row) => row.day)).toEqual(["2026-10-01", "2026-12-04"]);
   });
 
   it("refuses a request it cannot read or that is too large", async () => {

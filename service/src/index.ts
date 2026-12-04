@@ -7,7 +7,7 @@
 
 import { CODE_SECONDS, RESEND_SECONDS, cleanEmail, codeHash, judge, newCode, type Waiting } from "./codes";
 import { fromConverse, toConverse, toOpenAi } from "./converse";
-import { KEEP_DAYS, blockedUntil, setting, shift, used, utcDay } from "./limits";
+import { blockedUntil, setting, shift, used, utcDay } from "./limits";
 import { converse, createCheckout, customerState, endSubscription, isUuid, mailCode, passedTurnstile, portalUrl, type Aws, type Fetch, type Polar } from "./outside";
 import { TOKEN_SECONDS, makeToken, readToken, tokenHolds, type Kind } from "./tokens";
 import { fromPolar } from "./webhook";
@@ -354,7 +354,6 @@ async function model(request: Request, env: Env, world: World, where: "eu" | "us
     user.id,
     answer.inputTokens + answer.outputTokens,
   );
-  await run(env, "DELETE FROM usage WHERE user_id = ? AND day < ?", user.id, shift(today, -(KEEP_DAYS - 1)));
   return json(200, toOpenAi(answer, profile, seconds(world.now)));
 }
 

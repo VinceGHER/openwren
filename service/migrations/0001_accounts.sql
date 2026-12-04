@@ -19,8 +19,9 @@ CREATE TABLE codes (
   tries   INTEGER NOT NULL DEFAULT 0           -- wrong guesses
 ) WITHOUT ROWID;
 
--- Tokens used per account per day, for the daily and weekly limits. Rows
--- older than 8 days are dropped when the account's usage is next written.
+-- Tokens used per account per day, for the daily and weekly limits and for
+-- statistics on how much the service is used. Rows stay until the account
+-- is deleted.
 CREATE TABLE usage (
   day     TEXT    NOT NULL,                    -- server UTC date, YYYY-MM-DD
   user_id TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
