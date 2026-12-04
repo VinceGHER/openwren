@@ -56,9 +56,28 @@ function Model() {
     }
   }
 
+  // Off until the user has read what is sent. This is the consent the privacy text promises before mail is used in a new way.
+  if (settings.ai_consent !== "yes") {
+    return (
+      <>
+        <p className="mb-3 text-ink">The AI features are off.</p>
+        <p className="mb-2 text-[13px] text-ink2">Switched on, OpenWren can summarise a conversation, draft a reply from a short note and answer a question from your mail, with a model server you enter here and your own key.</p>
+        <ul className="mb-4 list-disc space-y-1 pl-5 text-[13px] text-ink2">
+          <li>The text of the mail you ask about is sent to that server. This includes mail of your Google and Microsoft accounts.</li>
+          <li>It is sent only when you ask for a result, never on its own, and you are shown the exact text first.</li>
+          <li>Personal details such as addresses and phone numbers are masked first, and some mail is never sent. "What may be sent" lists the rules and every request.</li>
+          <li>What the server keeps is between you and its provider. OpenWren has no server of its own in between.</li>
+        </ul>
+        <Button variant="primary" onClick={() => void setSetting("ai_consent", "yes")}>
+          Switch the AI features on
+        </Button>
+      </>
+    );
+  }
+
   return (
     <>
-      <p className="mb-4 text-[13px] text-ink2">Off until you enter a server. OpenWren never sends mail to a model unless you ask for a summary, a draft or an answer.</p>
+      <p className="mb-4 text-[13px] text-ink2">Nothing is sent until you enter a server, and then only when you ask for a summary, a draft or an answer.</p>
       <div className={heading}>Model</div>
       <div className="mb-2 rounded-[10px] border border-line bg-sel px-3.5 py-3">
         <div>Your own key</div>
@@ -118,6 +137,7 @@ function Model() {
       <p className={note}>A draft from a short note with "Write for me", and a change to text you select while writing. You always press Send yourself.</p>
       <OnOff label="Ask your mailbox" on={settings.ai_ask !== "off"} onChange={(on) => void setSetting("ai_ask", on ? "on" : "off")} />
       <p className={note}>Three words or more in the search box are read as a question, asked when you press Enter. The search runs on this computer; only the few messages it finds go to the model.</p>
+      <Button onClick={() => void setSetting("ai_consent", "no")}>Switch the AI features off</Button>
     </>
   );
 }

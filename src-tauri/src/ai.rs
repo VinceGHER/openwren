@@ -68,16 +68,18 @@ pub enum Request {
 pub struct Config {
     pub server: String,
     pub model: String,
+    /// True once the user has read what these features send and switched them on.
+    pub on: bool,
 }
 
 impl Config {
     pub fn load(conn: &Connection) -> Result<Config> {
         let setting = |key: &str| -> Result<String> { Ok(db::get_setting(conn, key)?.unwrap_or_default().trim().to_string()) };
-        Ok(Config { server: setting("ai_server")?, model: setting("ai_model")? })
+        Ok(Config { server: setting("ai_server")?, model: setting("ai_model")?, on: setting("ai_consent")? == "yes" })
     }
 
     pub fn complete(&self) -> bool {
-        !self.server.is_empty() && !self.model.is_empty()
+        self.on && !self.server.is_empty() && !self.model.is_empty()
     }
 
     /// The server's name, as shown to the user wherever a request went.
@@ -466,7 +468,7 @@ pub async fn ai_run(state: State<'_, AppState>, request: Request) -> Result<Answ
         (Config::load(&conn)?, prepared)
     };
     if !config.complete() {
-        return Err(Error("Enter a model server in Settings, AI first.".into()));
+        return Err(Error("Switch the AI features on and enter a model server in Settings, AI first.".into()));
     }
     let answer = chat(&config, api_key().await?.as_deref(), &prepared.system, &prepared.user).await?;
     let text = prepared.mask.show(&answer);
@@ -680,7 +682,7 @@ mod tests {
     async fn chat_sends_the_key_the_model_and_both_texts_and_reads_the_answer() {
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         let (server, got) = serve_once("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":" A short summary. "}}]}"#).await;
-        let config = Config { server, model: "small-model".into() };
+        let config = Config { server, model: "small-model".into(), on: true };
         assert_eq!(chat(&config, Some("secret-key"), "Summarise.", "The mail.").await.unwrap(), "A short summary.");
         let request = got.await.unwrap();
         assert!(request.starts_with("POST /v1/chat/completions HTTP/1.1"));
@@ -692,7 +694,7 @@ mod tests {
     async fn chat_says_what_the_server_refused() {
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         let (server, _got) = serve_once("401 Unauthorized", r#"{"error":{"message":"Incorrect API key provided."}}"#).await;
-        let error = chat(&Config { server, model: "m".into() }, None, "s", "u").await.unwrap_err();
+        let error = chat(&Config { server, model: "m".into(), on: true }, None, "s", "u").await.unwrap_err();
         assert_eq!(error.0, "The model server refused the key. It said: Incorrect API key provided.");
     }
 }

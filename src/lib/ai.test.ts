@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { aiOn, answerHtml, neverSendEntry, neverSendList } from "./ai";
 
 describe("aiOn", () => {
-  it("is off until a server and a model are entered", () => {
+  it("is off until it is switched on and a server and a model are entered", () => {
     expect(aiOn({}, "summaries")).toBe(false);
-    expect(aiOn({ ai_server: "https://api.example.com/v1" }, "summaries")).toBe(false);
-    expect(aiOn({ ai_server: "https://api.example.com/v1", ai_model: "small" }, "summaries")).toBe(true);
+    expect(aiOn({ ai_consent: "yes", ai_server: "https://api.example.com/v1" }, "summaries")).toBe(false);
+    expect(aiOn({ ai_server: "https://api.example.com/v1", ai_model: "small" }, "summaries")).toBe(false);
+    expect(aiOn({ ai_consent: "yes", ai_server: "https://api.example.com/v1", ai_model: "small" }, "summaries")).toBe(true);
   });
   it("follows the switch of each feature", () => {
-    const settings = { ai_server: "https://api.example.com/v1", ai_model: "small", ai_write: "off" };
+    const settings = { ai_consent: "yes", ai_server: "https://api.example.com/v1", ai_model: "small", ai_write: "off" };
     expect(aiOn(settings, "write")).toBe(false);
     expect(aiOn(settings, "ask")).toBe(true);
   });

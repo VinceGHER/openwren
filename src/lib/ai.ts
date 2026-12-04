@@ -1,8 +1,8 @@
 import type { NeverSend } from "../types";
 
-/** True when a model server is entered and this feature is not switched off. */
+/** True when the AI features are switched on, a model server is entered and this feature is not switched off. */
 export function aiOn(settings: Record<string, string>, feature: "summaries" | "write" | "ask"): boolean {
-  return !!settings.ai_server?.trim() && !!settings.ai_model?.trim() && settings[`ai_${feature}`] !== "off";
+  return settings.ai_consent === "yes" && !!settings.ai_server?.trim() && !!settings.ai_model?.trim() && settings[`ai_${feature}`] !== "off";
 }
 
 /** The never-send list as stored in the "ai_never_send" setting. Anything unreadable counts as empty. */

@@ -48,15 +48,15 @@ OpenWren uses this data only to work as your mail program:
 - to apply the changes you make: mark as read, star, move, archive, delete
 - to protect you while you read: removing tracking pixels, warning about suspected phishing, and showing whether a sender was confirmed
 
-All of this happens on your computer. OpenWren does not use Google user data for advertising, for profiling, for market research or for any purpose other than these features.
+All of this happens on your computer, with one exception that is off unless you switch it on: the AI features described under "The optional AI features" below. OpenWren does not use Google user data for advertising, for profiling, for market research or for any purpose other than these features.
 
 ### How Google user data is shared, transferred or disclosed
 
-OpenWren does not share, transfer, sell or disclose Google user data to anyone.
+OpenWren does not share, transfer, sell or disclose Google user data to anyone, with one exception that you set up and start yourself: when you have switched the AI features on and ask for a summary, a draft or an answer, the text of the messages concerned is sent to the model server you entered.
 
 - Your mail travels directly between Google's servers and your computer. There is no OpenWren server in between, and the developer of OpenWren has no access to your mail, your address or your sign-in.
 - No Google user data is included in the anonymous usage request or in the check for a new version, both described below.
-- Data leaves your computer only when you ask for it yourself: when you send a message, it goes to Google's mail server for delivery; when you click "Show images", your computer loads the pictures from the servers the message names; when you confirm "Unsubscribe", a request goes to the mailing's sender.
+- Data leaves your computer only when you ask for it yourself: when you send a message, it goes to Google's mail server for delivery; when you click "Show images", your computer loads the pictures from the servers the message names; when you confirm "Unsubscribe", a request goes to the mailing's sender; when you have switched the AI features on and ask for a summary, a draft or an answer, the text of the messages concerned goes to the model server you entered, with email addresses, phone numbers, bank and card numbers replaced by placeholders.
 - No person other than you reads your mail.
 
 ### How Google user data is stored and protected
@@ -79,11 +79,22 @@ OpenWren does not share, transfer, sell or disclose Google user data to anyone.
 
 OpenWren's use and transfer of information received from Google APIs to any other app adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 
-OpenWren does not use Google user data, or data obtained through Google Workspace APIs, to develop, improve or train artificial intelligence or machine learning models, and does not transfer it to anyone for that purpose.
+OpenWren does not use Google user data, or data obtained through Google Workspace APIs, to develop, improve or train artificial intelligence or machine learning models, and does not transfer it to anyone for that purpose. The optional AI features send text to the model server you chose only to produce the result you asked for. What that server keeps, and whether its provider uses it for training, is governed by your own agreement with that provider; OpenWren has no part in it.
 
 ### Changes
 
-If the way OpenWren uses Google user data changes, this page is updated first, and the app asks for your consent again before using the data in a new way. Last updated: 24 November 2026.
+If the way OpenWren uses Google user data changes, this page is updated first, and the app asks for your consent again before using the data in a new way. The AI features are such a change: they stay off until you read what they send and switch them on in Settings, AI. Last updated: 4 December 2026.
+
+## The optional AI features
+
+OpenWren can summarise a conversation, draft a reply or a new mail from a short note, rewrite text you select, and answer a question from your mail. These features are off. They work only after you switch them on in Settings, AI and enter a model server that speaks the OpenAI API, with your own key. OpenWren has no model server of its own.
+
+- **Nothing is sent on its own.** A request goes out only when you click "Summarise", press "Write" or "Change", or press Enter on a question. Before it goes, the app shows you the exact text, unless you switched that off.
+- **To whom.** Only the server you entered. The key is kept in your system's password store. Plain `http://` is accepted only for a server on your own computer.
+- **What is held back, always.** Mail from senders, domains, folders or accounts on your never-send list; mail with a sign-in code or a password reset; encrypted mail; mail that carries a warning; attached files.
+- **What is cut or masked, always.** Quoted earlier messages and signatures are cut. Email addresses, phone numbers, bank account and card numbers are replaced by placeholders such as `[EMAIL_1]` and put back into the answer on your computer. The patterns catch fixed shapes; they do not catch names, or what a message is about.
+- **What is sent.** For a summary or a reply: the last messages of that conversation. For a new mail: your note and the recipients' names. For a rewrite: the selected text. For a question: at most six messages that the search on your computer found. Notes you wrote on a contact go along when that person is in the conversation.
+- **What you can check.** Settings, AI, "What may be sent" lists every request of the last 30 days with the exact text that was sent. The list stays on your computer.
 
 ## Microsoft account data
 
