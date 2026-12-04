@@ -4,12 +4,13 @@ import { backend, errorText } from "../backend";
 import { RichText, focusRichText } from "../components/RichText";
 import { IconButton } from "../components/ui";
 import { mod } from "../lib/keys";
-import { signatureHtml } from "../lib/signature";
+import { signatureHtml, signatureShows } from "../lib/signature";
 import { replyDraft, replyRecipients, useStore } from "../store";
 import type { Draft, MessageDetail } from "../types";
 import type { Editor } from "@tiptap/react";
 import { aiOn } from "../lib/ai";
 import { Assist, WriteButton } from "./ai/Assist";
+import { useHeld } from "./ai/useHeld";
 import { AttachButton, FileChip, SignatureSelect, useDraftSaving, useSignature } from "./composeParts";
 
 /** A reply to `m` saved earlier from this box or the composer, to carry on with. */
@@ -91,9 +92,14 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
   const html = useRef(start.html);
   const box = useRef<HTMLDivElement>(null);
   // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
-  const assist = useStore((s) => aiOn(s.settings, "write"));
+  // A message the rules hold back gets no "Write for me": its text may not go to a model.
+  const assistOn = useStore((s) => aiOn(s.settings, "write"));
+  const assist = useHeld(m.id, warned, assistOn) === null && assistOn;
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [writing, setWriting] = useState(false);
+  // The note box is there from the start in an empty reply; the cursor stays in the reply itself.
+  const [writing, setWriting] = useState(start.id === undefined && !start.html);
+  const [noteAsked, setNoteAsked] = useState(false);
+  const assistActive = useRef(false);
 
   const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(start.accountId, true, start.signatureId);
   const snapshot = (): Draft => ({ ...start, ...recipients, html: html.current, attachments: files, signatureId: chosenId });
@@ -134,7 +140,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
     // A file dialog or another window taking the focus is not leaving the box.
     if (box.current?.contains(e.relatedTarget) || !document.hasFocus()) return;
     // The text about to be sent to a model is shown in front; the draft it brings belongs in this box.
-    if (writing || useStore.getState().sendPreview) return;
+    if (assistActive.current || useStore.getState().sendPreview) return;
     if (!busy && !html.current && files.length === 0 && draftId.current === undefined) setOpen("closed");
   }
 
@@ -228,7 +234,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
           ))}
         </div>
       )}
-      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} />}
+      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} focusNote={noteAsked} onActive={(active) => (assistActive.current = active)} />}
       <RichText
         className="max-h-[40vh] min-h-28"
         onEditor={setEditor}
@@ -242,7 +248,15 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
         }}
         toolbarEnd={
           <>
-            {assist && <WriteButton on={writing} onClick={() => setWriting(!writing)} />}
+            {assist && (
+              <WriteButton
+                on={writing}
+                onClick={() => {
+                  setNoteAsked(true);
+                  setWriting(!writing);
+                }}
+              />
+            )}
             <AttachButton onClick={() => void attach()} />
             <SignatureSelect
               signatures={signatures}
@@ -255,7 +269,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
           </>
         }
       />
-      {signature && <div className="rich selectable mt-2 flex-none border-t border-dashed border-edge pt-2.5 text-ink2" dangerouslySetInnerHTML={{ __html: signatureHtml(signature) }} />}
+      {signature && signatureShows(signature) && <div className="rich selectable mt-2 flex-none border-t border-dashed border-edge pt-2.5 text-ink2" dangerouslySetInnerHTML={{ __html: signatureHtml(signature) }} />}
       {error && (
         <p className="selectable mt-2 rounded-[10px] bg-canvas px-3 py-2 text-[13px] text-danger" role="alert">
           {error}

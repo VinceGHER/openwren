@@ -4,7 +4,7 @@ import { backend, errorText } from "../backend";
 import { RichText } from "../components/RichText";
 import { Button, IconButton, Menu } from "../components/ui";
 import { fileSize } from "../lib/search";
-import { signatureHtml } from "../lib/signature";
+import { signatureHtml, signatureShows } from "../lib/signature";
 import { useStore } from "../store";
 import type { Contact, Draft } from "../types";
 import { mod } from "../lib/keys";
@@ -197,7 +197,9 @@ export function Composer({ className }: { className: string }) {
   // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
   const assist = useStore((s) => aiOn(s.settings, "write"));
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [writing, setWriting] = useState(false);
+  // The note box is there from the start in a new, empty mail; the cursor stays where it was.
+  const [writing, setWriting] = useState(!draft.html && !draft.isReply && !draft.forwarded);
+  const [noteAsked, setNoteAsked] = useState(false);
 
   const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(accountId, draft.isReply, draft.signatureId);
 
@@ -378,6 +380,7 @@ export function Composer({ className }: { className: string }) {
             request={(note) => ({ kind: "draft", accountId, to, note, signed: !!signature })}
             // A subject already written stays.
             onSubject={(written) => !subject.trim() && edited(setSubject)(written)}
+            focusNote={noteAsked}
           />
         </div>
       )}
@@ -394,14 +397,22 @@ export function Composer({ className }: { className: string }) {
         }}
         toolbarEnd={
           <>
-            {assist && <WriteButton on={writing} onClick={() => setWriting(!writing)} />}
+            {assist && (
+              <WriteButton
+                on={writing}
+                onClick={() => {
+                  setNoteAsked(true);
+                  setWriting(!writing);
+                }}
+              />
+            )}
             <AttachButton onClick={() => void attach()} />
             <SignatureSelect signatures={signatures} value={signatureId} onChange={edited(setSignatureId)} />
           </>
         }
       />
 
-      {signature && <div className="rich selectable mt-2 flex-none border-t border-dashed border-edge pt-2.5 text-ink2" dangerouslySetInnerHTML={{ __html: signatureHtml(signature) }} />}
+      {signature && signatureShows(signature) && <div className="rich selectable mt-2 flex-none border-t border-dashed border-edge pt-2.5 text-ink2" dangerouslySetInnerHTML={{ __html: signatureHtml(signature) }} />}
       {draft.quote && <p className="mt-2 flex-none text-xs text-ink3">The original message is included below your text.</p>}
     </section>
   );

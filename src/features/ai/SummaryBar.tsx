@@ -5,6 +5,7 @@ import { Button } from "../../components/ui";
 import { useStore } from "../../store";
 import type { AiAnswer } from "../../types";
 import { SentChip } from "./SentChip";
+import { useHeld } from "./useHeld";
 
 /**
  * Under the subject: one or two sentences about the conversation, made when the user asks.
@@ -13,7 +14,6 @@ import { SentChip } from "./SentChip";
 export function SummaryBar({ messageId, warned }: { messageId: number; warned: boolean }) {
   const runAi = useStore((s) => s.runAi);
   const showToast = useStore((s) => s.showToast);
-  const setDialog = useStore((s) => s.setDialog);
   const [answer, setAnswer] = useState<AiAnswer | null>(null);
   const [busy, setBusy] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -44,6 +44,19 @@ export function SummaryBar({ messageId, warned }: { messageId: number; warned: b
     }
   }
 
+  // A message the rules hold back says so at once, in one small line, instead of offering a button that cannot work.
+  const check = useHeld(messageId, warned, !answer);
+  const held = check ?? answer?.held;
+  // Until the check has answered, show nothing, so the button does not flash before the notice.
+  if (check === undefined && !answer) return null;
+  if (held) {
+    return (
+      <div className="mb-3 flex flex-none items-center gap-1.5 text-xs text-ink2" role="status">
+        <IconLock size={13} className="flex-none" />
+        {held}
+      </div>
+    );
+  }
   if (!answer || hidden) {
     // A hidden summary is only shown again: asking for a new one is a new request.
     return (
@@ -51,20 +64,6 @@ export function SummaryBar({ messageId, warned }: { messageId: number; warned: b
         <Button className="h-7 text-[13px]" disabled={busy} onClick={() => (answer ? setHidden(false) : void summarise())}>
           <IconWand size={15} className="text-brand" />
           {busy ? "Summarising…" : answer ? "Show summary" : "Summarise"}
-        </Button>
-      </div>
-    );
-  }
-  if (answer.held) {
-    return (
-      <div className="mb-4 flex flex-none items-start gap-2.5 rounded-[10px] bg-canvas px-3.5 py-2.5" role="status">
-        <IconLock size={17} className="mt-0.5 flex-none text-ink2" />
-        <div className="min-w-0 flex-1">
-          <div className="font-medium text-ink">Not summarised</div>
-          <div className="text-[13px] text-ink2">{answer.held}</div>
-        </div>
-        <Button className="h-7 flex-none text-[13px]" onClick={() => setDialog("settings", "ai")}>
-          See the rules
         </Button>
       </div>
     );

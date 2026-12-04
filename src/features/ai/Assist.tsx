@@ -1,7 +1,7 @@
 import { IconLock, IconWand } from "@tabler/icons-react";
 import type { Editor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { errorText } from "../../backend";
 import { Button } from "../../components/ui";
 import { answerHtml } from "../../lib/ai";
@@ -31,6 +31,10 @@ interface Props {
   placeholder: string;
   /** A new mail's subject, when the model wrote one. */
   onSubject?: (subject: string) => void;
+  /** True when the user opened the note box with the button: then the cursor goes into it. */
+  focusNote?: boolean;
+  /** Told whenever a request is running or a note is typed, so a reply box does not fold away under it. */
+  onActive?: (active: boolean) => void;
 }
 
 /** Text a model wrote, as editor content. It goes in as text nodes, so nothing in it is read as markup. */
@@ -45,7 +49,7 @@ function asContent(text: string) {
  * rewrite of selected text. A draft replaces the text and can be discarded; a rewrite is
  * shown beside the original and changes the text only when it is kept.
  */
-export function Assist({ editor, writing, setWriting, request, placeholder, onSubject }: Props) {
+export function Assist({ editor, writing, setWriting, request, placeholder, onSubject, focusNote, onActive }: Props) {
   const runAi = useStore((s) => s.runAi);
   const showToast = useStore((s) => s.showToast);
   const [note, setNote] = useState("");
@@ -56,6 +60,9 @@ export function Assist({ editor, writing, setWriting, request, placeholder, onSu
   /** A rewrite waiting for "Keep": where the original text is, and what would replace it. */
   const [suggestion, setSuggestion] = useState<{ from: number; to: number; original: string; text: string; instruction: string; requestId: number } | null>(null);
   const [instruction, setInstruction] = useState("");
+  useEffect(() => {
+    onActive?.(busy || note.trim() !== "");
+  }, [busy, note]);
 
   async function ask<T>(work: () => Promise<T>) {
     setBusy(true);
@@ -116,7 +123,7 @@ export function Assist({ editor, writing, setWriting, request, placeholder, onSu
           <div className="flex items-center gap-2 rounded-[12px] border border-line py-1 pr-1 pl-3">
             <IconWand size={16} className="flex-none text-brand" />
             <input
-              autoFocus
+              autoFocus={focusNote}
               value={note}
               // Not disabled while waiting: that would take the focus out of the reply box and close it.
               readOnly={busy}
@@ -219,7 +226,6 @@ export function Assist({ editor, writing, setWriting, request, placeholder, onSu
               {busy ? "Asking…" : "Change"}
             </button>
           </div>
-          <p className="mt-1.5 px-0.5 text-xs text-ink2">Only the selected text is sent, with personal details masked.</p>
         </BubbleMenu>
       )}
     </>
