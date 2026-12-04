@@ -1,0 +1,78 @@
+name = "openwren-ai"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+# Reached only at its own domain (see the route below), never on *.workers.dev.
+workers_dev = false
+preview_urls = false
+
+# Privacy: Workers observability and logs stay OFF. Mail text passes through
+# this Worker on its way to the model; turning logs on, Logpush, or running
+# `wrangler tail` in production could have Cloudflare keep parts of requests.
+# This service promises to keep none of it.
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+# The pages. A request that matches no file reaches the Worker.
+[assets]
+directory = "public"
+html_handling = "auto-trailing-slash"
+
+# Account data stays in the EU: create the database with
+#   wrangler d1 create openwren-ai --jurisdiction=eu
+# and put its id here.
+[[d1_databases]]
+binding = "DB"
+database_name = "openwren-ai"
+database_id = "REPLACE-WITH-THE-DATABASE-ID"
+migrations_dir = "migrations"
+
+# Requests per address: asking for a code, checking one, finishing a checkout.
+[[ratelimits]]
+name = "BY_IP"
+namespace_id = "2001"
+simple = { limit = 10, period = 60 }
+
+# Model requests per account.
+[[ratelimits]]
+name = "MODEL"
+namespace_id = "2002"
+simple = { limit = 30, period = 60 }
+
+[vars]
+# This service's own address; cookie-carrying requests must come from it.
+ORIGIN = "https://ai.openwren.app"
+# Polar. The sandbox is https://sandbox-api.polar.sh
+POLAR_API = "https://api.polar.sh"
+POLAR_PRODUCT = "REPLACE-WITH-THE-PRODUCT-ID"
+# The model, by where it runs. The ids are Bedrock inference profiles: the
+# "eu." one keeps a request inside the EU, the "us." one inside the US.
+# Check both against the list in the Bedrock console before deploying.
+REGION_EU = "eu-central-1"
+MODEL_EU = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+REGION_US = "us-east-1"
+MODEL_US = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+# The longest answer, and the tokens (input plus output) one account may use.
+MAX_OUTPUT_TOKENS = "2048"
+DAILY_TOKENS = "1500000"
+WEEKLY_TOKENS = "5000000"
+# Sign-in codes are mailed through Amazon SES in this region, from this address.
+MAIL_REGION = "eu-central-1"
+MAIL_FROM = "OpenWren AI <no-reply@openwren.app>"
+# Turnstile's public key, shown on the sign-up page.
+TURNSTILE_SITE_KEY = "REPLACE-WITH-THE-SITE-KEY"
+
+# Secrets, set with `wrangler secret put` and never written in this file:
+#   SECRET             signs tokens and codes; 32 random bytes or more
+#   POLAR_TOKEN        Polar organisation access token
+#   POLAR_WEBHOOK_SECRET
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY   may only invoke the two models and send from MAIL_FROM
+#   TURNSTILE_SECRET
+
+[[routes]]
+pattern = "ai.openwren.app"
+custom_domain = true

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenWren AI</title>
+    <link rel="icon" href="/favicon-32.png" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body data-page="home">
+    <header>
+      <a class="brand" href="/"><img src="/openwren-logo.svg" alt="" />OpenWren AI</a>
+      <nav><a href="/sign-in">Sign in</a></nav>
+    </header>
+    <main>
+      <h1>The AI features of OpenWren, with nothing to set up</h1>
+      <p>OpenWren can summarise a conversation, draft a reply from a short note, rewrite a sentence and answer questions about your mailbox. It works with any model server you bring. OpenWren AI is the same thing without the setup: one subscription, and a model that runs where you choose.</p>
+      <div class="card">
+        <p class="price">$12 <small>a month, before tax. The first 3 days are free.</small></p>
+        <ul>
+          <li>Choose where the model runs: in the EU or in the US. Your text stays in that region.</li>
+          <li>The model is Claude Haiku on Amazon Bedrock, set so that Amazon keeps nothing of your requests.</li>
+          <li>OpenWren masks names, addresses, phone numbers and card numbers on your computer before anything is sent, and shows you the exact text first if you ask it to.</li>
+          <li>Cancel any time. Payment is handled by Polar.</li>
+        </ul>
+        <div class="row"><a class="button primary" href="/sign-up">Start the free trial</a><a class="button" href="/sign-in">Sign in</a></div>
+      </div>
+      <div class="card">
+        <h2>What this service keeps</h2>
+      <table>
+        <tr><th>Kept</th><td>Your email address. Whether your subscription is running. How many tokens you used on each of the last 8 days, as one number a day. A sign-in code for up to 10 minutes, in a form that cannot be read back.</td></tr>
+        <tr><th>Not kept</th><td>The text you send and the answers. Your requests. A password (there is none). The address of your computer. Which region you chose.</td></tr>
+      </table>
+        <p class="quiet">This service passes your text to the model and the answer back to you. The text is held in memory for that one request and written nowhere. The code that does it is public: follow the "Source code" link below.</p>
+      </div>
+    </main>
+    <footer>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="https://github.com/VinceGHER/openwren/tree/main/service">Source code</a>
+      <a href="https://openwren.app">The mail app</a>
+    </footer>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

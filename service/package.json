@@ -1,0 +1,20 @@
+{
+  "name": "openwren-ai-service",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --port 8788 --infer-origin-from-routes=false",
+    "migrate:local": "wrangler d1 migrations apply openwren-ai --local",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250801.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^5.1.0",
+    "wrangler": "^4.30.0"
+  }
+}

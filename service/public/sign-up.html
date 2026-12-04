@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Start the free trial · OpenWren AI</title>
+    <link rel="icon" href="/favicon-32.png" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body data-page="sign-up">
+    <header>
+      <a class="brand" href="/"><img src="/openwren-logo.svg" alt="" />OpenWren AI</a>
+      <nav><a href="/sign-in">Sign in</a></nav>
+    </header>
+    <main class="small">
+      <h1>Start the free trial</h1>
+      <p class="quiet">3 days free, then $12 a month before tax. Cancel any time.</p>
+      <div class="card">
+        <form id="email-step">
+          <label for="email">Your email address</label>
+          <input id="email" type="email" autocomplete="email" required autofocus />
+          <div id="check"></div>
+          <button class="primary wide" type="submit">Send me a code</button>
+          <p class="quiet">We mail you a 6-digit code to make sure the address is yours. There is no password.</p>
+        </form>
+        <form id="code-step" hidden>
+          <p>We sent a code to <strong id="sent-to"></strong>.</p>
+          <label for="code">The 6-digit code</label>
+          <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required />
+          <button class="primary wide" type="submit">Continue to payment</button>
+          <p class="quiet"><button type="button" id="back" class="link">Use another address</button></p>
+        </form>
+        <p class="error" id="error" role="alert"></p>
+        <p class="note" id="already" hidden>This address already has a running subscription. <a href="/sign-in">Sign in</a> instead.</p>
+      </div>
+      <p class="quiet">On the next page Polar asks for a card. Nothing is charged during the 3 days.</p>
+    </main>
+    <footer>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="https://github.com/VinceGHER/openwren/tree/main/service">Source code</a>
+      <a href="https://openwren.app">The mail app</a>
+    </footer>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

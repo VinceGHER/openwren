@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Your account · OpenWren AI</title>
+    <link rel="icon" href="/favicon-32.png" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body data-page="account">
+    <header>
+      <a class="brand" href="/"><img src="/openwren-logo.svg" alt="" />OpenWren AI</a>
+      <nav></nav>
+    </header>
+    <main>
+      <h1>Your account</h1>
+      <div class="card" id="loading"><p>Loading…</p></div>
+      <div id="account" hidden>
+        <div class="card">
+          <p><strong id="email"></strong></p>
+          <p id="state"></p>
+          <div class="row">
+            <button id="billing" class="primary" type="button">Manage billing</button>
+            <a id="restart" class="button primary" href="/sign-up" hidden>Subscribe again</a>
+            <button id="sign-out" type="button">Sign out</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Usage</h2>
+          <p id="today-text"></p>
+          <div class="meter"><span id="today-bar"></span></div>
+          <p id="week-text"></p>
+          <div class="meter"><span id="week-bar"></span></div>
+          <p class="quiet">Tokens are how a model counts text: about four characters each, counted for what you send and what comes back. The limits are far above what reading and answering mail needs; they stop one account from being used for something else.</p>
+        </div>
+        <div class="card">
+          <h2>Security</h2>
+          <p class="quiet">Signs you out in every browser and in the mail app, in case a computer was lost.</p>
+          <div class="row"><button id="everywhere" type="button">Sign out everywhere</button></div>
+        </div>
+        <div class="card">
+          <h2>Delete account</h2>
+          <p class="quiet">Ends your subscription now and removes everything this service keeps about you. Polar, which handled your payments, keeps its invoices as the law requires.</p>
+          <div class="row" id="delete-start"><button id="delete" class="danger" type="button">Delete account</button></div>
+          <form id="delete-confirm" hidden>
+            <p>We mailed you a code. Type it to delete the account.</p>
+            <input id="delete-code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required aria-label="The 6-digit code" />
+            <button class="danger wide" type="submit">Delete my account for good</button>
+          </form>
+        </div>
+        <p class="error" id="error" role="alert"></p>
+      </div>
+    </main>
+    <footer>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="https://github.com/VinceGHER/openwren/tree/main/service">Source code</a>
+      <a href="https://openwren.app">The mail app</a>
+    </footer>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
