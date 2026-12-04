@@ -197,6 +197,9 @@ fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Re
         let from = if m.from_name.is_empty() { &m.from_address } else { &m.from_name };
         parts.push(format!("From: {from}\nDate: {}\nSubject: {}\n\n{text}", date(m.date), m.subject));
         people.push((from.clone(), m.from_address.clone()));
+        // The people of this message are names to hide, also when they are not contacts yet.
+        mask.add_names([&m.from_name, &m.to, &detail.cc]);
+        mask.add_regions([&m.from_address, &m.account_address]);
     }
     let mut text = parts.join("\n\n---\n\n");
     text.push_str(&notes_on(conn, &people)?);
@@ -208,7 +211,9 @@ fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Re
 
 /// Build the request from mail on this computer. Sends nothing.
 pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
+    // Every name the mailbox knows is hidden, with the names of the people in the request.
     let mut mask = Mask::default();
+    mask.add_names(db::known_names(conn)?);
     let held = |kind, subject: String, reason: String| Prepared { kind, subject, system: String::new(), user: String::new(), mask: Mask::default(), held: Some(reason), summary_of: None, sources: Vec::new() };
     let name_of = |account_id: i64| -> Result<String> { Ok(db::list_accounts(conn)?.into_iter().find(|a| a.id == account_id).map(|a| a.display_name).unwrap_or_default()) };
     Ok(match request {
@@ -229,7 +234,7 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
             Err((subject, reason)) => held("reply", subject, reason),
             Ok((subject, text)) => {
                 let account: i64 = conn.query_row("SELECT account_id FROM messages WHERE id = ?1", [message_id], |r| r.get(0))?;
-                let name = name_of(account)?;
+                let name = mask.hide(&name_of(account)?);
                 let note = mask.hide(note.trim());
                 Prepared {
                     kind: "reply",
@@ -246,6 +251,8 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
         Request::Draft { account_id, to, note, signed } => {
             let name = name_of(*account_id)?;
             // The recipients' addresses, to look up what the writer keeps about them.
+            mask.add_names([to]);
+            mask.add_regions(to.split(|c: char| c.is_whitespace() || "<>,;\"".contains(c)).filter(|word| word.contains('@')));
             let people: Vec<(String, String)> = to.split(|c: char| c.is_whitespace() || "<>,;\"".contains(c)).filter(|word| word.contains('@')).map(|address| (address.to_string(), address.to_string())).collect();
             let user = mask.hide(&format!("The writer's name: {name}\nTo: {}\nThe writer's note: {}{}", to.trim(), note.trim(), notes_on(conn, &people)?));
             Prepared {
@@ -288,6 +295,8 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                     continue;
                 }
                 let from = if m.from_name.is_empty() { &m.from_address } else { &m.from_name };
+                mask.add_names([&m.from_name, &m.to, &detail.cc]);
+                mask.add_regions([&m.from_address, &m.account_address]);
                 parts.push(format!("[{}] From: {from}\nDate: {}\nSubject: {}\n\n{text}", sources.len() + 1, date(m.date), m.subject));
                 sources.push(m);
                 if sources.len() == MESSAGES_ASKED {
@@ -566,6 +575,7 @@ mod tests {
         assert!(sent.contains("Please send your reports to [EMAIL_1] by Friday."));
         assert!(sent.contains("Call me on [PHONE_1] if anything is unclear."));
         assert!(!sent.contains("contoso.example") && !sent.contains("123 45 67"));
+        assert!(sent.contains("From: [NAME_1]") && !sent.contains("Laurence"), "the sender's name is hidden too: {sent}");
         assert!(!sent.contains("Which address?") && !sent.contains("-- "), "quoted history and the signature are cut");
         assert_eq!(prepared.subject, "Re: September expense reports");
         assert_eq!(prepared.mask.show("Write to [EMAIL_1]."), "Write to reports@contoso.example.");
@@ -578,6 +588,9 @@ mod tests {
         let prepared = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
         assert!(prepared.held.unwrap().starts_with("contoso.example is on your never-send list"));
         assert_eq!(prepared.user, "");
+        db::set_setting(&conn, "ai_never_send", "[]").unwrap();
+        let reply = prepare(&conn, &Request::Reply { message_id: 2, note: "tell Laurence ok".into(), warned: false, signed: false }).unwrap();
+        assert!(!reply.user.contains("Katy") && !reply.user.contains("Laurence"), "the writer's name and a name in the note are hidden: {}", reply.user);
     }
 
     #[test]
@@ -596,9 +609,9 @@ mod tests {
     fn a_note_and_recipients_are_masked_too() {
         let (conn, _) = mailbox();
         let prepared = prepare(&conn, &Request::Draft { account_id: 1, to: "Mona Kane <mona@example.org>".into(), note: "ask her to call 044 123 45 67".into(), signed: true }).unwrap();
-        assert!(prepared.user.contains("To: Mona Kane <[EMAIL_1]>"));
+        assert!(prepared.user.contains("The writer's name: [NAME_1]\nTo: [NAME_2] [NAME_3] <[EMAIL_1]>"), "{}", prepared.user);
         assert!(prepared.user.contains("ask her to call [PHONE_1]"));
-        assert!(prepared.user.contains("The writer's name: Katy"));
+        assert_eq!(prepared.mask.show("Hi [NAME_2],\n\n[NAME_1]"), "Hi Mona,\n\nKaty");
         assert!(prepared.system.contains("without a name"), "a signature follows, so no name at the end");
     }
 
@@ -614,7 +627,7 @@ mod tests {
         assert!(prepared.held.is_none());
         assert_eq!(prepared.sources.len(), 2);
         assert!(prepared.user.starts_with("The question: Where do I send the expense reports?"));
-        assert!(prepared.user.contains("[1] From: Laurence") && prepared.user.contains("[2] From: Laurence"));
+        assert!(prepared.user.contains("[1] From: [NAME_1]") && prepared.user.contains("[2] From: [NAME_1]"));
         assert!(prepared.user.contains("[EMAIL_1]") && !prepared.user.contains("contoso.example"));
 
         db::set_setting(&conn, "ai_never_send", r#"[{"kind":"account","value":1}]"#).unwrap();
@@ -628,7 +641,7 @@ mod tests {
         let (conn, id) = mailbox();
         db::set_contact_notes(&conn, "laurence@contoso.example", &["Handles expenses".into(), "Reach him at l.g@contoso.example".into()]).unwrap();
         let reply = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
-        assert!(reply.user.contains("What the reader of this mail wrote down about Laurence:\n- Handles expenses\n- Reach him at [EMAIL_"), "notes are masked like the rest: {}", reply.user);
+        assert!(reply.user.contains("wrote down about [NAME_1]:\n- Handles expenses\n- Reach him at [EMAIL_"), "notes are masked like the rest: {}", reply.user);
         assert_eq!(reply.user.matches("wrote down about").count(), 1, "one block for two messages of the same sender");
         let draft = prepare(&conn, &Request::Draft { account_id: 1, to: "Laurence <laurence@contoso.example>, mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
         assert!(draft.user.contains("- Handles expenses"));

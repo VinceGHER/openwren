@@ -1063,6 +1063,14 @@ pub fn save_ai_summary(conn: &Connection, message_id: i64, text: &str, request_i
     Ok(())
 }
 
+/// Every name the mailbox knows: of the people mail was exchanged with, and of the accounts' owner.
+/// They are what is hidden as names before text goes to a model.
+pub fn known_names(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM contacts WHERE name != '' UNION SELECT display_name FROM accounts WHERE display_name != ''")?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// The user's notes on an address, in their order. Empty when there are none.
 pub fn contact_notes(conn: &Connection, address: &str) -> Result<Vec<String>> {
     let json: Option<String> = conn.query_row("SELECT notes FROM contact_notes WHERE address = ?1", [address.trim().to_lowercase()], |r| r.get(0)).optional()?;

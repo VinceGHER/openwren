@@ -115,8 +115,23 @@ pub fn trim(plain: &str) -> String {
     while kept.last().is_some_and(|last| last.is_empty()) {
         kept.pop();
     }
+    // Most signatures have no "-- " line: they follow a closing phrase. The closing line stays;
+    // the name, title, phone and address under it go. Only near the end, so a "Thanks" in the
+    // middle of a long message cuts nothing.
+    let near_end = kept.len().saturating_sub(SIGNATURE_LINES);
+    if let Some(closing) = (near_end..kept.len()).find(|&i| kept[i].chars().count() <= 40 && closing_phrase().is_match(kept[i].trim())) {
+        kept.truncate(closing + 1);
+    }
     kept.join("\n")
 }
+
+/// A closing phrase counts as the start of a signature only this close to the end of a message.
+const SIGNATURE_LINES: usize = 12;
+
+pattern!(
+    closing_phrase,
+    r"(?i)^((best|kind|warm|kindest|many) (regards|wishes|thanks)|regards|thanks( a lot| again| in advance)?|thank you( very much)?|cheers|sincerely|yours (sincerely|truly|faithfully)|all the best|mit (freundlichen|besten|herzlichen) gr[üu](ß|ss)en|(freundliche|viele|liebe|beste|herzliche|sch[öo]ne) gr[üu](ß|ss)e|gruss|gru[ßs]|mfg|vielen dank|danke|(bien )?cordialement|bien [àa] vous|(meilleures |sinc[èe]res )?salutations|merci( beaucoup| d'avance)?)\b[\s,.!]*"
+);
 
 pattern!(email, r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+");
 pattern!(iban, r"\b[A-Z]{2}\d{2}( ?[A-Z0-9]{4}){2,7}( ?[A-Z0-9]{1,3})?\b");
@@ -131,16 +146,100 @@ fn luhn(number: &str) -> bool {
     digits.len() >= 13 && sum % 10 == 0
 }
 
+/// Words that open the name of many senders ("The Stripe Team", "Info") and are no one's name.
+const NOT_NAMES: &[&str] = &[
+    "The", "Team", "Support", "Service", "Services", "Customer", "Info", "News", "Newsletter", "Sales", "Billing", "Security", "Account", "Accounts", "Notification", "Notifications", "Alert", "Alerts", "Help", "Mail", "Via", "And", "From", "Dear", "Hello", "Reply", "Noreply", "Admin",
+    "Office", "Contact", "Der", "Die", "Das", "Und", "Von", "Herr", "Frau", "Kundenservice", "Les", "Des", "Une", "Monsieur", "Madame", "Equipe", "EMAIL", "PHONE", "IBAN", "CARD", "NAME",
+];
+
+/// Countries a number written without a country code is checked against, after those the request itself points to.
+const REGIONS: &[&str] = &["CH", "DE", "FR", "IT", "AT", "GB", "US"];
+
+/// True when `candidate` is a real phone number: of any country with a country code, else of one of `regions`.
+fn real_phone(candidate: &str, regions: &[phonenumber::country::Id]) -> bool {
+    let valid = |region, text: &str| phonenumber::parse(region, text).map(|number| number.is_valid()).unwrap_or(false);
+    match candidate.trim() {
+        text if text.starts_with('+') => valid(None, text),
+        text if text.starts_with("00") => valid(None, &format!("+{}", &text[2..])),
+        text => regions.iter().any(|region| valid(Some(*region), text)),
+    }
+}
+
 /// Replaces personal details by placeholders such as "[EMAIL_1]", and puts them back.
 /// One mask serves a whole request, so the same address gets the same placeholder in
-/// every message. The patterns catch fixed shapes; they do not catch names.
+/// every message.
+///
+/// Three ways of finding, none of them a model: patterns for email addresses, bank accounts
+/// and card numbers; the `phonenumber` crate, which says whether digits are a real phone
+/// number; and the names the mailbox already knows, searched as whole words. A name nobody
+/// wrote under is not found, and a name that is also a word ("Mark") is hidden wherever it
+/// stands capitalised. Both only change what the model sees: the answer is put back exactly.
 #[derive(Debug, Default)]
 pub struct Mask {
     /// (placeholder, the text it stands for), in the order found.
     hidden: Vec<(String, String)>,
+    /// The words of the names to hide.
+    names: Vec<String>,
+    /// Countries a number without a country code may belong to, most likely first.
+    regions: Vec<phonenumber::country::Id>,
 }
 
 impl Mask {
+    /// Hide these names too. Anything may be passed that holds names, such as a "Name <address>" list:
+    /// every word that starts with a capital letter and has three letters or more is taken.
+    pub fn add_names<S: AsRef<str>>(&mut self, names: impl IntoIterator<Item = S>) {
+        for name in names {
+            for word in name.as_ref().split(|c: char| !c.is_alphabetic()) {
+                let capital = word.chars().next().is_some_and(char::is_uppercase);
+                if capital && word.chars().count() >= 3 && !NOT_NAMES.contains(&word) && !self.names.iter().any(|known| known == word) {
+                    self.names.push(word.to_string());
+                }
+            }
+        }
+    }
+
+    /// Take the country endings of these addresses (".ch", ".de") as likely countries of a phone number.
+    pub fn add_regions<S: AsRef<str>>(&mut self, addresses: impl IntoIterator<Item = S>) {
+        for address in addresses {
+            let ending = address.as_ref().rsplit('.').next().unwrap_or_default().to_uppercase();
+            let ending = if ending == "UK" { "GB".to_string() } else { ending };
+            if let Ok(region) = ending.parse::<phonenumber::country::Id>() {
+                if ending.len() == 2 && !self.regions.contains(&region) {
+                    self.regions.push(region);
+                }
+            }
+        }
+    }
+
+    /// The details hidden so far: (placeholder, what it stands for).
+    pub fn hidden(&self) -> &[(String, String)] {
+        &self.hidden
+    }
+
+    /// `text` with the known names hidden, as whole words and with their capitals.
+    fn hide_names(&mut self, text: &str) -> String {
+        if self.names.is_empty() {
+            return text.to_string();
+        }
+        let Ok(finder) = aho_corasick::AhoCorasick::builder().match_kind(aho_corasick::MatchKind::LeftmostLongest).build(&self.names) else {
+            return text.to_string();
+        };
+        let letter_at = |at: Option<char>| at.is_some_and(char::is_alphanumeric);
+        let mut out = String::with_capacity(text.len());
+        let mut copied = 0;
+        for found in finder.find_iter(text) {
+            // "Rose" inside "Rosenheim" is not the name.
+            if letter_at(text[..found.start()].chars().next_back()) || letter_at(text[found.end()..].chars().next()) {
+                continue;
+            }
+            out.push_str(&text[copied..found.start()]);
+            out.push_str(&self.placeholder("NAME", &text[found.start()..found.end()]));
+            copied = found.end();
+        }
+        out.push_str(&text[copied..]);
+        out
+    }
+
     fn placeholder(&mut self, label: &str, value: &str) -> String {
         if let Some((placeholder, _)) = self.hidden.iter().find(|(p, v)| v == value && p.starts_with(&format!("[{label}_"))) {
             return placeholder.clone();
@@ -151,18 +250,16 @@ impl Mask {
         placeholder
     }
 
-    /// `text` with email addresses, bank accounts, card numbers and phone numbers hidden.
+    /// `text` with email addresses, bank accounts, card numbers, phone numbers and known names hidden.
     pub fn hide(&mut self, text: &str) -> String {
+        let regions: Vec<phonenumber::country::Id> = self.regions.iter().copied().chain(REGIONS.iter().filter_map(|region| region.parse().ok())).collect();
         // Addresses first: the digits in them must not be taken for a phone number.
         let text = email().replace_all(text, |found: &regex::Captures| self.placeholder("EMAIL", &found[0])).into_owned();
         let text = iban().replace_all(&text, |found: &regex::Captures| self.placeholder("IBAN", &found[0])).into_owned();
         let text = card().replace_all(&text, |found: &regex::Captures| if luhn(&found[0]) { self.placeholder("CARD", &found[0]) } else { found[0].to_string() }).into_owned();
-        phone()
-            .replace_all(&text, |found: &regex::Captures| {
-                let digits = found[0].chars().filter(char::is_ascii_digit).count();
-                if (9..=15).contains(&digits) { self.placeholder("PHONE", &found[0]) } else { found[0].to_string() }
-            })
-            .into_owned()
+        // The pattern only finds what could be a number; the phone library says whether it is one.
+        let text = phone().replace_all(&text, |found: &regex::Captures| if real_phone(&found[0], &regions) { self.placeholder("PHONE", &found[0]) } else { found[0].to_string() }).into_owned();
+        self.hide_names(&text)
     }
 
     /// A model's answer with the real details back in place of their placeholders.
@@ -238,6 +335,40 @@ mod tests {
         assert_eq!(hidden, "Send it to [EMAIL_1] or call [PHONE_1]. Refunds go to [IBAN_1], card [CARD_1]. Copy [EMAIL_1].");
         assert_eq!(mask.count(), 4);
         assert_eq!(mask.show("Write to [EMAIL_1], not to [EMAIL_2]."), "Write to laurence@contoso.example, not to [EMAIL_2].");
+    }
+
+    #[test]
+    fn a_phone_number_is_hidden_only_when_it_is_a_real_one() {
+        let mut mask = Mask::default();
+        assert_eq!(mask.hide("Zurich +41 44 668 18 00, Berlin 0049 30 901820, New York +1 212 555 0123."), "Zurich [PHONE_1], Berlin [PHONE_2], New York [PHONE_3].");
+        let untouched = "Order 0000 000 000, reference +00 000 000 000.";
+        assert_eq!(mask.hide(untouched), untouched);
+        // Without a country code, the country of the people in the request is tried first.
+        let mut mask = Mask::default();
+        mask.add_regions(["anna@firma.se"]);
+        assert_eq!(mask.hide("Ring 08-123 456 78."), "Ring [PHONE_1].");
+    }
+
+    #[test]
+    fn known_names_are_hidden_as_whole_words_and_put_back() {
+        let mut mask = Mask::default();
+        mask.add_names(["Laurence Gilbertson <laurence@contoso.example>", "The Stripe Team", "Katy"]);
+        let hidden = mask.hide("Hi Katy, Laurence Gilbertson of Laurenceville asked the team. laurence said: write to laurence@contoso.example. The Stripe payout is late.");
+        assert_eq!(hidden, "Hi [NAME_1], [NAME_2] [NAME_3] of Laurenceville asked the team. laurence said: write to [EMAIL_1]. The [NAME_4] payout is late.");
+        assert_eq!(mask.show("Hi [NAME_2],\n\nThanks.\n\n[NAME_1]"), "Hi Laurence,\n\nThanks.\n\nKaty");
+        assert_eq!(mask.hidden().len(), 5);
+    }
+
+    #[test]
+    fn a_signature_after_a_closing_phrase_is_cut() {
+        let plain = "Hello,\n\nPlease send the reports by Friday.\n\nBest regards,\nLaurence Gilbertson\nHead of Finance\n+41 44 668 18 00\nBahnhofstrasse 1, Zurich";
+        assert_eq!(trim(plain), "Hello,\n\nPlease send the reports by Friday.\n\nBest regards,");
+        assert_eq!(trim("Hallo,\n\nanbei die Zahlen.\n\nMit freundlichen Grüssen\nAnna Muster\nBuchhaltung"), "Hallo,\n\nanbei die Zahlen.\n\nMit freundlichen Grüssen");
+        assert_eq!(trim("Bonjour,\n\nvoici le document.\n\nCordialement,\nMarc"), "Bonjour,\n\nvoici le document.\n\nCordialement,");
+        // A sentence that only starts like a closing, and a closing far from the end, cut nothing.
+        let long = format!("Thanks for the update, I will read it tonight.\n{}", "More text.\n".repeat(20));
+        assert_eq!(trim(&long), long.trim_end());
+        assert_eq!(trim("Thanks for sending this over so quickly, much appreciated.\nSee you Monday."), "Thanks for sending this over so quickly, much appreciated.\nSee you Monday.");
     }
 
     #[test]

@@ -259,10 +259,10 @@ function Rules() {
         ))}
         <li className="col-span-2 flex gap-1.5">
           <IconCheck size={15} className="mt-0.5 flex-none text-brand" />
-          Email addresses, phone numbers, bank and card numbers: masked as placeholders such as [EMAIL_1]
+          Names, email addresses, phone numbers, bank and card numbers: masked as placeholders such as [NAME_1]
         </li>
       </ul>
-      <p className="mb-5 text-[13px] text-ink2">Masking uses OpenWren's own patterns, written as regular expressions, on this computer. The real values are put back into the answer here. Patterns catch fixed shapes; they do not catch names, or what a message is about.</p>
+      <p className="mb-5 text-[13px] text-ink2">All of this is found on this computer, without a model. Addresses, bank and card numbers are found by their shape. Digits are masked as a phone number only when they are a real one. Names are those of the people you have exchanged mail with, so a name nobody wrote to you under is not found, and nothing hides what a message is about. The real values are put back into the answer here.</p>
 
       <div className="mb-1 flex items-baseline gap-2">
         <span className="font-semibold">Requests</span>
