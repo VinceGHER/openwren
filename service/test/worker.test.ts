@@ -86,11 +86,6 @@ async function outside(url: string, init?: RequestInit): Promise<Response> {
       out.checkouts.push({ id, ...asked });
       return answer(201, { id, url: `https://polar.test/pay/${id}` });
     }
-    const made = /^\/v1\/checkouts\/([^/]+)$/.exec(pathname);
-    if (made) {
-      const found = out.checkouts.find((c) => c.id === made[1]);
-      return found ? answer(200, found) : answer(404, {});
-    }
     if (pathname === "/v1/customer-sessions/") return answer(201, { customer_portal_url: `https://polar.test/portal/${JSON.parse(body).external_customer_id}` });
     const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(pathname);
     if (sub && init?.method === "DELETE") {
@@ -211,7 +206,7 @@ describe("signing up", () => {
     expect(response.status).toBe(200);
     const { url } = (await response.json()) as { url: string };
     expect(url).toBe(`https://polar.test/pay/${out.checkouts[0].id}`);
-    expect(out.checkouts[0]).toMatchObject({ customer_email: "new@example.org", products: [PRODUCT], success_url: `${ORIGIN}/welcome?checkout_id={CHECKOUT_ID}` });
+    expect(out.checkouts[0]).toMatchObject({ customer_email: "new@example.org", products: [PRODUCT], success_url: `${ORIGIN}/welcome` });
     expect(users()).toHaveLength(0);
     // The code is used up.
     expect((await page("/api/checkout", { email: "new@example.org", code: out.mails[0].code })).status).toBe(403);
@@ -237,21 +232,6 @@ describe("signing up", () => {
     out.customers[ADA] = { email: "ada@example.org", subscriptions: [{ id: "sub_1", product_id: "another-product" }] };
     await polarSays(ADA);
     expect(users()).toHaveLength(0);
-  });
-
-  it("creates the account from the welcome page when the webhook is slow", async () => {
-    await page("/api/code", { email: "new@example.org", purpose: "sign-up", turnstile: "human" });
-    await page("/api/checkout", { email: "new@example.org", code: out.mails[0].code });
-    const { id: checkoutId, external_customer_id: id } = out.checkouts[0];
-    out.customers[id] = { email: "new@example.org", subscriptions: [{ id: "sub_9", product_id: PRODUCT }] };
-    const response = await page("/api/checkout-done", { checkout_id: checkoutId });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Set-Cookie")).toBeNull(); // it signs nobody in
-    expect(users()).toMatchObject([{ id, paid: 1 }]);
-    // A checkout that was never paid creates nothing.
-    expect((await page("/api/checkout-done", { checkout_id: "cccccccc-0000-4000-8000-000000000099" })).status).toBe(200);
-    expect((await page("/api/checkout-done", { checkout_id: "../customers" })).status).toBe(400);
-    expect(users()).toHaveLength(1);
   });
 
   it("refuses a forged or stale webhook", async () => {
@@ -330,6 +310,18 @@ describe("signing in with a code", () => {
   it("does not sign in an address that has a sign-up code but no account", async () => {
     await page("/api/code", { email: "new@example.org", purpose: "sign-up", turnstile: "human" });
     expect((await app("/api/token", { email: "new@example.org", code: out.mails[0].code })).status).toBe(403);
+  });
+
+  it("uses a fixed code without mailing on a developer's computer, and never on the real service", async () => {
+    env.DEV_CODE = "424242";
+    await app("/api/code", { email: "ada@example.org", purpose: "sign-in" });
+    expect(out.mails).toHaveLength(1); // the real address: mailed as always
+    expect((await app("/api/token", { email: "ada@example.org", code: "424242" })).status).toBe(403);
+    later(61);
+    env.ORIGIN = "http://localhost:8788";
+    await app("/api/code", { email: "ada@example.org", purpose: "sign-in" });
+    expect(out.mails).toHaveLength(1);
+    expect((await app("/api/token", { email: "ada@example.org", code: "424242" })).status).toBe(200);
   });
 
   it("stops when the address asks too often", async () => {

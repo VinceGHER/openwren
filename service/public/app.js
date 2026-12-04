@@ -105,10 +105,8 @@ if (page === "sign-in") {
 // ---------- after the payment ----------
 
 if (page === "welcome") {
-  const checkout = new URLSearchParams(location.search).get("checkout_id");
-  const done = () => ($("status").textContent = "Your account is ready. Thank you.");
-  if (checkout) send("/api/checkout-done", { checkout_id: checkout }).then(done, done);
-  else done();
+  // Polar adds values of its own to the address; this page has no use for them, so they are taken out of the address bar and the history.
+  history.replaceState(null, "", location.pathname);
 }
 
 // ---------- the account ----------

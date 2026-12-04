@@ -39,14 +39,6 @@ export async function createCheckout(p: Polar, id: string, email: string, succes
   return status >= 200 && status < 300 && typeof json.url === "string" ? json.url : null;
 }
 
-/** Our id of the customer a checkout belongs to, or null. */
-export async function checkoutCustomer(p: Polar, checkoutId: string): Promise<string | null> {
-  const { status, json } = await polar(p, "GET", `/v1/checkouts/${checkoutId}`);
-  if (status !== 200) return null;
-  const id = json.external_customer_id ?? json.customer_external_id;
-  return isUuid(id) ? id : null;
-}
-
 export interface CustomerState {
   email: string;
   /** Ids of this customer's subscriptions to our product that are running (trial or paid). */

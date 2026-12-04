@@ -8,7 +8,7 @@
 import { CODE_SECONDS, RESEND_SECONDS, cleanEmail, codeHash, judge, newCode, type Waiting } from "./codes";
 import { fromConverse, toConverse, toOpenAi } from "./converse";
 import { KEEP_DAYS, blockedUntil, setting, shift, used, utcDay } from "./limits";
-import { checkoutCustomer, converse, createCheckout, customerState, endSubscription, isUuid, mailCode, passedTurnstile, portalUrl, type Aws, type Fetch, type Polar } from "./outside";
+import { converse, createCheckout, customerState, endSubscription, isUuid, mailCode, passedTurnstile, portalUrl, type Aws, type Fetch, type Polar } from "./outside";
 import { TOKEN_SECONDS, makeToken, readToken, tokenHolds, type Kind } from "./tokens";
 import { fromPolar } from "./webhook";
 
@@ -39,6 +39,8 @@ export interface Env {
   MAIL_FROM: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET: string;
+  /** Local development only: see sendCode. */
+  DEV_CODE?: string;
 }
 
 /** The clock and the network, as parameters so tests can set both. */
@@ -173,7 +175,10 @@ async function sendCode(request: Request, env: Env, world: World): Promise<Respo
   const waiting = (await rows<Waiting>(env, "SELECT hash, expires, tries FROM codes WHERE email = ?", email))[0];
   // One mail a minute per address at most, so the route cannot be used to fill someone's inbox.
   if (waiting && waiting.expires - CODE_SECONDS + RESEND_SECONDS > now) return json(200, sent);
-  const code = newCode();
+  // On a developer's own computer there is no mail sender: DEV_CODE is the code, and nothing is mailed.
+  // It counts only while ORIGIN is a localhost address, so setting it on the real service does nothing.
+  const local = env.ORIGIN.startsWith("http://localhost") && /^\d{6}$/.test(env.DEV_CODE ?? "") ? env.DEV_CODE! : null;
+  const code = local ?? newCode();
   await run(
     env,
     "INSERT INTO codes (email, hash, expires, tries) VALUES (?, ?, ?, 0) ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0",
@@ -181,7 +186,7 @@ async function sendCode(request: Request, env: Env, world: World): Promise<Respo
     await codeHash(env.SECRET, email, code),
     now + CODE_SECONDS,
   );
-  const mailed = await mailCode(awsOf(env, world), env.MAIL_REGION, env.MAIL_FROM, email, code);
+  const mailed = local !== null || (await mailCode(awsOf(env, world), env.MAIL_REGION, env.MAIL_FROM, email, code));
   if (!mailed) {
     await run(env, "DELETE FROM codes WHERE email = ?", email);
     // For a sign-in this would reveal that the address has an account, so only a sign-up is told.
@@ -197,8 +202,8 @@ const awsOf = (env: Env, world: World): Aws => ({ keys: { accessKeyId: env.AWS_A
 
 /**
  * Brings one account in line with what Polar says about it now. This is the
- * only place an account is created or its paid flag changes: a webhook or a
- * finished checkout is never believed on its own, it only causes this read.
+ * only place an account is created or its paid flag changes: a webhook is
+ * never believed on its own, it only causes this read.
  * False when Polar could not be asked.
  */
 async function refresh(env: Env, world: World, id: string): Promise<boolean> {
@@ -232,18 +237,8 @@ async function checkout(request: Request, env: Env, world: World): Promise<Respo
   if (user?.paid) return json(200, { signIn: true });
   // Someone who was a customer before keeps their id; a new one gets an id that is stored only once Polar reports the subscription.
   const id = user?.id ?? crypto.randomUUID();
-  const url = await createCheckout(polarOf(env, world), id, email, `${env.ORIGIN}/welcome?checkout_id={CHECKOUT_ID}`);
+  const url = await createCheckout(polarOf(env, world), id, email, `${env.ORIGIN}/welcome`);
   return url ? json(200, { url }) : sorry(502, "The payment page could not be opened. Try again in a minute.");
-}
-
-async function checkoutDone(request: Request, env: Env, world: World): Promise<Response> {
-  const body = await readJson(request, SMALL_BODY);
-  if (!isUuid(body?.checkout_id)) return sorry(400, "This is not a checkout.");
-  if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
-  // Knowing a checkout's id signs nobody in and proves no payment: it only makes us ask Polar now instead of waiting for its webhook.
-  const id = await checkoutCustomer(polarOf(env, world), body.checkout_id);
-  if (id) await refresh(env, world, id);
-  return json(200, { done: true });
 }
 
 async function webhook(request: Request, env: Env, world: World): Promise<Response> {
@@ -371,7 +366,6 @@ const ROUTES: Record<string, Route> = {
   "GET /api/config": async (_request, env) => json(200, { turnstileSiteKey: env.TURNSTILE_SITE_KEY }),
   "POST /api/code": sendCode,
   "POST /api/checkout": checkout,
-  "POST /api/checkout-done": checkoutDone,
   "POST /api/sign-in": (request, env, world) => signIn(request, env, world, "web"),
   "POST /api/token": (request, env, world) => signIn(request, env, world, "app"),
   "POST /api/sign-out": (request, env, world) => signOut(request, env, world, false),

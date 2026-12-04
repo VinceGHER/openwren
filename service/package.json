@@ -8,7 +8,8 @@
     "dev": "wrangler dev --local --port 8788 --infer-origin-from-routes=false",
     "migrate:local": "wrangler d1 migrations apply openwren-ai --local",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dev:tunnel": "wrangler dev --local --port 8788 --infer-origin-from-routes=false --tunnel"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250801.0",
