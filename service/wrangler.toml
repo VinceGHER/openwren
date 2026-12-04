@@ -76,3 +76,59 @@ TURNSTILE_SITE_KEY = "REPLACE-WITH-THE-SITE-KEY"
 [[routes]]
 pattern = "ai.openwren.app"
 custom_domain = true
+
+# ---------------------------------------------------------------------------
+# Staging: `wrangler deploy --env staging`. A separate Worker, database and
+# address, with Polar's sandbox. Its secrets are its own (`--env staging`).
+# It is kept private with Cloudflare Access; see README, "Staging".
+# ---------------------------------------------------------------------------
+[env.staging]
+name = "openwren-ai-staging"
+workers_dev = false
+preview_urls = false
+
+[env.staging.observability]
+enabled = false
+
+[env.staging.observability.logs]
+enabled = false
+invocation_logs = false
+
+[env.staging.assets]
+directory = "public"
+html_handling = "auto-trailing-slash"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "openwren-ai-staging"
+database_id = "429c0cf7-b194-4713-b247-87506014cd37"
+migrations_dir = "migrations"
+
+[[env.staging.ratelimits]]
+name = "BY_IP"
+namespace_id = "3001"
+simple = { limit = 10, period = 60 }
+
+[[env.staging.ratelimits]]
+name = "MODEL"
+namespace_id = "3002"
+simple = { limit = 30, period = 60 }
+
+[env.staging.vars]
+ORIGIN = "https://ai-staging.openwren.app"
+POLAR_API = "https://sandbox-api.polar.sh"
+POLAR_PRODUCT = "3f0ebcc9-5d8b-427e-be06-6976231a2bae"
+REGION_EU = "eu-central-1"
+MODEL_EU = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+REGION_US = "us-east-1"
+MODEL_US = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+MAX_OUTPUT_TOKENS = "2048"
+DAILY_TOKENS = "1500000"
+WEEKLY_TOKENS = "5000000"
+MAIL_REGION = "eu-central-1"
+MAIL_FROM = "OpenWren AI <no-reply@openwren.app>"
+TURNSTILE_SITE_KEY = "0x4AAAAAAGgJAH5HJtRz30sB"
+
+[[env.staging.routes]]
+pattern = "ai-staging.openwren.app"
+custom_domain = true

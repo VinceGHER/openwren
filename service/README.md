@@ -117,6 +117,23 @@ stand-ins. Before the first deployment, check each of these once:
    for an address Polar already knows does.
 4. **Workers plan.** Whether the free plan's CPU limit is enough for a request.
 
+## Staging
+
+`ai-staging.openwren.app` is a separate Worker (`openwren-ai-staging`) with its
+own D1 database in the EU jurisdiction, its own Turnstile widget, and Polar's
+sandbox. Its settings are the `[env.staging]` part of `wrangler.toml`.
+
+```bash
+npx wrangler deploy --env staging
+npx wrangler d1 migrations apply openwren-ai-staging --remote --env staging
+npx wrangler secret put <NAME> --env staging
+```
+
+Its secrets: `SECRET` (random), `POLAR_TOKEN`, `POLAR_WEBHOOK_SECRET` (the
+sandbox webhook points at `https://ai-staging.openwren.app/webhooks/polar`),
+`TURNSTILE_SECRET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Until the
+AWS keys are set, codes cannot be mailed and the model cannot answer.
+
 ## Deploy
 
 By hand, as for `stats/`: create the database with
