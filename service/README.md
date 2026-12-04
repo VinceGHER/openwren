@@ -147,6 +147,15 @@ sandbox webhook points at `https://ai-staging.openwren.app/webhooks/polar`),
 `TURNSTILE_SECRET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Until the
 AWS keys are set, codes cannot be mailed and the model cannot answer.
 
+## AWS permissions
+
+`aws/iam-policy.json` is the policy for the IAM user whose access key the
+Worker holds: invoke the two Claude Haiku profiles (the EU one and the US one,
+and the models behind them only when reached through those profiles), and send
+mail from `no-reply@openwren.app`. Nothing else. Replace `ACCOUNT_ID` with the
+AWS account number. Use one IAM user per environment (staging, production), so
+a key can be revoked on its own.
+
 ## Deploy
 
 By hand, as for `stats/`: create the database with
