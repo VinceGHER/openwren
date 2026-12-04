@@ -106,7 +106,7 @@ interface State {
   /** What changed, shown once after OpenWren was updated, until it is closed. */
   whatsNew: WhatsNew | null;
   /** The text about to go to a model, shown until the user sends it or cancels. */
-  sendPreview: (AiPreview & { answer: (send: boolean) => void }) | null;
+  sendPreview: (AiPreview & { answer: (text: string | null) => void }) | null;
   /** A past request with the text that was sent, while it is being read. */
   sentShown: AiSent | null;
   /** A question asked of the mailbox, with its answer once that has arrived. The list shows its sources. */
@@ -858,9 +858,11 @@ export const useStore = create<State>((set, get) => {
         const preview = await backend.aiPreview(request);
         // A held-back request has nothing to show; the engine lists it and says why.
         if (!preview.held) {
-          const send = await new Promise<boolean>((answer) => set({ sendPreview: { ...preview, answer } }));
+          // The text as it is sent: possibly changed in the preview, or null when cancelled.
+          const text = await new Promise<string | null>((answer) => set({ sendPreview: { ...preview, answer } }));
           set({ sendPreview: null });
-          if (!send) return null;
+          if (text === null) return null;
+          return backend.aiRun(request, text === preview.text ? undefined : text);
         }
       }
       return backend.aiRun(request);

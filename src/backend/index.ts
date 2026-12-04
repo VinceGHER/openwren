@@ -168,8 +168,8 @@ export interface Backend {
   aiPlan(question: string): Promise<SearchPlan>;
   /** What a request would send. Sends nothing. */
   aiPreview(request: AiRequestInput): Promise<AiPreview>;
-  /** Sends a request to the model and lists it. */
-  aiRun(request: AiRequestInput): Promise<AiAnswer>;
+  /** Sends a request to the model and lists it. `edited` is the text as changed in the preview. */
+  aiRun(request: AiRequestInput, edited?: string): Promise<AiAnswer>;
   /** The summary already made for a message, if any. */
   aiSummary(messageId: number): Promise<AiAnswer | null>;
   aiRequests(limit: number): Promise<AiRequests>;
@@ -268,7 +268,7 @@ const tauriBackend: Backend = {
   aiTest: () => invoke("ai_test"),
   aiPlan: (question) => invoke("ai_plan", { question }),
   aiPreview: (request) => invoke("ai_preview", { request }),
-  aiRun: (request) => invoke("ai_run", { request }),
+  aiRun: (request, edited) => invoke("ai_run", { request, edited: edited ?? null }),
   aiSummary: (messageId) => invoke("ai_summary", { messageId }),
   aiRequests: (limit) => invoke("ai_requests", { limit }),
   aiRequest: (id) => invoke("ai_request", { id }),

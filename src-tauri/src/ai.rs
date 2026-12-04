@@ -178,6 +178,12 @@ impl Prepared {
     pub fn sent_text(&self) -> String {
         format!("{}\n\n{}", self.system, self.user)
     }
+
+    /// Send `edited` in place of the text that was built: what the user made of it in the
+    /// preview. It passes the mask again, so a detail typed in by hand is hidden as well.
+    fn replace_text(&mut self, edited: &str) {
+        self.user = self.mask.hide(edited.trim());
+    }
 }
 
 fn never_send(conn: &Connection) -> Result<Vec<Never>> {
@@ -495,10 +501,20 @@ pub async fn ai_test(state: State<'_, AppState>) -> Result<String> {
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
     host: String,
-    /// Exactly what would be sent.
+    /// The fixed instruction that goes with every request of this kind.
+    instruction: String,
+    /// The text built from mail, which the user may change before it is sent.
     text: String,
+    /// What each placeholder in the text stands for. It never leaves this computer.
+    hidden: Vec<Hidden>,
     /// Why nothing would be sent.
     held: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Hidden {
+    placeholder: String,
+    value: String,
 }
 
 /// Work out what to search for from a question alone: one request that holds the question
@@ -528,7 +544,8 @@ pub async fn ai_plan(state: State<'_, AppState>, question: String) -> Result<Sea
 pub fn ai_preview(state: State<'_, AppState>, request: Request) -> Result<Preview> {
     let conn = db::lock(&state.db);
     let prepared = prepare(&conn, &request)?;
-    Ok(Preview { host: Config::load(&conn)?.host(), text: if prepared.held.is_some() { String::new() } else { prepared.sent_text() }, held: prepared.held })
+    let hidden = prepared.mask.hidden().iter().map(|(placeholder, value)| Hidden { placeholder: placeholder.clone(), value: value.clone() }).collect();
+    Ok(Preview { host: Config::load(&conn)?.host(), instruction: prepared.system, text: prepared.user, hidden, held: prepared.held })
 }
 
 #[derive(Serialize)]
@@ -553,17 +570,24 @@ fn split_subject(answer: &str) -> (Option<String>, String) {
     }
 }
 
-/// Send a request to the model and list it. A request the rules hold back is listed too, and nothing is sent.
+/// Send a request to the model and list it. A request the rules hold back is listed too, and
+/// nothing is sent. `edited` is the text as the user changed it in the preview.
 #[tauri::command]
-pub async fn ai_run(state: State<'_, AppState>, request: Request) -> Result<Answer> {
+pub async fn ai_run(state: State<'_, AppState>, request: Request, edited: Option<String>) -> Result<Answer> {
     let now = crate::now();
     let (config, prepared) = {
         let conn = db::lock(&state.db);
-        let prepared = prepare(&conn, &request)?;
+        let mut prepared = prepare(&conn, &request)?;
         if let Some(reason) = &prepared.held {
             let listed = AiRequest { kind: prepared.kind.into(), subject: prepared.subject.clone(), result: "held".into(), reason: reason.clone(), ..Default::default() };
             let request_id = db::log_ai_request(&conn, now, &listed, "")?;
             return Ok(Answer { text: String::new(), subject: None, request_id, held: Some(reason.clone()), sources: Vec::new() });
+        }
+        if let Some(edited) = &edited {
+            if edited.trim().is_empty() {
+                return Err(Error("There is no text left to send.".into()));
+            }
+            prepared.replace_text(edited);
         }
         (Config::load(&conn)?, prepared)
     };
@@ -670,6 +694,16 @@ mod tests {
         assert!(!sent.contains("Which address?") && !sent.contains("-- "), "quoted history and the signature are cut");
         assert_eq!(prepared.subject, "Re: September expense reports");
         assert_eq!(prepared.mask.show("Write to [EMAIL_1]."), "Write to reports@contoso.example.");
+    }
+
+    #[test]
+    fn text_changed_in_the_preview_is_sent_instead_and_masked_again() {
+        let (conn, id) = mailbox();
+        let mut prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false }).unwrap();
+        prepared.replace_text("  From: [NAME_1]\n\nSend the reports to [EMAIL_1] or to anna@other.example, says Laurence.  ");
+        assert_eq!(prepared.user, "From: [NAME_1]\n\nSend the reports to [EMAIL_1] or to [EMAIL_2], says [NAME_1].");
+        assert!(prepared.sent_text().ends_with(&prepared.user) && prepared.sent_text().starts_with("You summarise"));
+        assert_eq!(prepared.mask.show("[EMAIL_1], [EMAIL_2]"), "reports@contoso.example, anna@other.example");
     }
 
     #[test]

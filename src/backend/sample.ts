@@ -567,10 +567,12 @@ export const sampleBackend: Backend = {
   },
   aiPreview: async (request) => {
     const { text, held } = aiPrepare(request);
-    return { host: aiHost(), text: held ? "" : text, held };
+    const hidden = text.includes("[EMAIL_1]") ? [{ placeholder: "[EMAIL_1]", value: "an address in the message (sample)" }] : [];
+    return { host: aiHost(), instruction: "A sample instruction: the browser preview has no model.", text: held ? "" : text, hidden, held };
   },
-  aiRun: async (request) => {
-    const { subject, text, held, sources = [] } = aiPrepare(request);
+  aiRun: async (request, edited) => {
+    const { subject, text: built, held, sources = [] } = aiPrepare(request);
+    const text = edited ?? built;
     const id = aiSent.length + 1;
     aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: request.kind, subject, host: held ? "" : aiHost(), result: held ? "held" : "sent", reason: held ?? "" }, text: held ? "" : text });
     if (held) return { text: "", subject: null, requestId: id, held, sources: [] };

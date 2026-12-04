@@ -271,7 +271,12 @@ export interface AiAnswer {
 /** What a request would send, before it is sent. */
 export interface AiPreview {
   host: string;
+  /** The fixed instruction that goes with every request of this kind. */
+  instruction: string;
+  /** The text built from mail; it may be changed before it is sent. */
   text: string;
+  /** What each placeholder in the text stands for. */
+  hidden: { placeholder: string; value: string }[];
   held: string | null;
 }
 
