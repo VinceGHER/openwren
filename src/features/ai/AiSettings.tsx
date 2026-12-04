@@ -1,8 +1,8 @@
-import { IconCheck, IconPlus, IconX } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
+import { IconArrowLeft, IconCheck, IconExternalLink, IconMail, IconPlus, IconX } from "@tabler/icons-react";
+import { useEffect, useRef, useState } from "react";
 import { backend, errorText } from "../../backend";
 import { Button, Chip, IconButton, fieldBox, fieldCaption } from "../../components/ui";
-import { OPENWREN_AI, neverSendEntry, neverSendList } from "../../lib/ai";
+import { OPENWREN_AI, neverSendEntry, neverSendList, trialDaysLeft, usagePercent } from "../../lib/ai";
 import { shortTime } from "../../lib/dates";
 import { useStore } from "../../store";
 import type { AiAccount, AiRequests, AiStatus, Contact, ContactNotes, NeverSend } from "../../types";
@@ -27,15 +27,22 @@ function OnOff({ label, on, onChange }: { label: string; on: boolean; onChange: 
   );
 }
 
-/** One of the two ways to get a model. The one in use is open; the other shows its name only. */
-function Choice({ on, onChoose, title, children }: { on: boolean; onChoose: () => void; title: string; children: React.ReactNode }) {
+/** A choice between two things, drawn as one control with the chosen half raised. */
+function Switch<T extends string>({ label, value, options, onChange, small }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void; small?: boolean }) {
   return (
-    <div className={`mb-2 rounded-[10px] border px-3.5 py-3 ${on ? "border-line bg-sel" : "border-edge"}`}>
-      <label className="flex cursor-pointer items-center gap-2">
-        <input type="radio" name="ai-provider" checked={on} onChange={onChoose} className="accent-brand" />
-        {title}
-      </label>
-      {children}
+    <div role="radiogroup" aria-label={label} className={`grid gap-1 rounded-xl bg-canvas p-1 ${small ? "flex-none grid-flow-col" : "grid-cols-2"}`}>
+      {options.map(([option, name]) => (
+        <button
+          key={option}
+          type="button"
+          role="radio"
+          aria-checked={value === option}
+          onClick={() => onChange(option)}
+          className={`rounded-lg border ${small ? "h-8 px-3.5 text-[14px]" : "h-[38px]"} ${value === option ? "border-edge bg-card font-semibold text-ink" : "border-transparent text-ink2 hover:text-ink"}`}
+        >
+          {name}
+        </button>
+      ))}
     </div>
   );
 }
@@ -44,24 +51,88 @@ function Choice({ on, onChoose, title, children }: { on: boolean; onChoose: () =
 function Outcome({ result }: { result: { ok: boolean; text: string } | null }) {
   if (!result) return null;
   return (
-    <span className={`selectable flex min-w-0 flex-1 items-center gap-1.5 text-[13px] ${result.ok ? "text-ink2" : "text-danger"}`} role="status">
+    <span className={`selectable flex min-w-0 items-center gap-1.5 text-[13px] ${result.ok ? "text-ink2" : "text-danger"}`} role="status">
       {result.ok && <IconCheck size={15} className="flex-none text-brand" />}
       {result.text}
     </span>
   );
 }
 
-const tokens = (n: number) => n.toLocaleString("en");
+/** Six boxes that behave as one field: typing moves on, Backspace moves back, a pasted code fills them all. */
+function CodeBoxes({ value, onChange }: { value: string; onChange: (code: string) => void }) {
+  const boxes = useRef<(HTMLInputElement | null)[]>([]);
+  const put = (text: string, from: number) => {
+    const digits = text.replace(/\D/g, "");
+    const next = (value.slice(0, from) + digits).slice(0, 6);
+    onChange(next);
+    boxes.current[Math.min(next.length, 5)]?.focus();
+  };
+  return (
+    <div role="group" aria-label="The 6-digit code" className="flex gap-2">
+      {[0, 1, 2, 3, 4, 5].map((i) => (
+        <input
+          key={i}
+          ref={(box) => void (boxes.current[i] = box)}
+          value={value[i] ?? ""}
+          inputMode="numeric"
+          autoComplete={i === 0 ? "one-time-code" : "off"}
+          aria-label={`Digit ${i + 1}`}
+          autoFocus={i === 0}
+          className={`h-[54px] w-[46px] rounded-[11px] border border-edge bg-card text-center text-[23px] font-semibold text-ink outline-none focus:border-line focus:ring-[3px] focus:ring-soft ${i === 3 ? "ml-2" : ""}`}
+          onChange={(e) => put(e.target.value.replace(value[i] ?? "", ""), Math.min(i, value.length))}
+          onPaste={(e) => {
+            e.preventDefault();
+            put(e.clipboardData.getData("text"), 0);
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation(); // digits are not message shortcuts
+            if (e.key === "Backspace" && value.length > 0 && i >= value.length - 1) {
+              e.preventDefault();
+              onChange(value.slice(0, -1));
+              boxes.current[Math.max(value.length - 1, 0)]?.focus();
+            }
+          }}
+        />
+      ))}
+    </div>
+  );
+}
 
-/** OpenWren AI, the paid service: sign in with a mailed code, choose where the model runs, see the usage. */
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+
+/** One of the two limits, as a share of it: token counts mean little to most people. */
+function Usage({ label, used, limit, of }: { label: string; used: number; limit: number; of: string }) {
+  const percent = usagePercent(used, limit);
+  return (
+    <div>
+      <div className="flex text-[14px]">
+        <span className="flex-1">{label}</span>
+        <span className="text-ink2">
+          {percent}% of the {of} limit
+        </span>
+      </div>
+      <div role="img" aria-label={`${percent} percent of the ${of} limit used`} className="mt-1 h-1.5 overflow-hidden rounded-full bg-edge">
+        <span className="block h-full bg-brand" style={{ width: `${percent}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** OpenWren AI, the paid service: start a trial, sign in with a mailed code, then the account. */
 function OpenWrenAi() {
   const settings = useStore((s) => s.settings);
   const setSetting = useStore((s) => s.setSetting);
+  const handover = useStore((s) => s.aiHandover);
+  const setHandover = useStore((s) => s.setAiHandover);
   const [account, setAccount] = useState<AiAccount | null>(null);
+  /** Where a signed-out user is: reading the offer, typing the address, or typing the code. */
+  const [step, setStep] = useState<"offer" | "email" | "code">("offer");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  /** True once a code was asked for: the next step is typing it. */
-  const [sent, setSent] = useState(false);
+  /** The code found in a mail that reached an inbox here. */
+  const [found, setFound] = useState<string | null>(null);
+  /** Seconds until another code may be asked for. */
+  const [wait, setWait] = useState(0);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const signedIn = !!settings.ai_account;
@@ -78,7 +149,20 @@ function OpenWrenAi() {
       .catch((e) => setResult({ ok: false, text: errorText(e) }));
   }, [signedIn]);
 
-  async function step(work: () => Promise<void>) {
+  // While the code is awaited, look for its mail in the inboxes here, and count down to "send again".
+  useEffect(() => {
+    if (step !== "code" || signedIn) return;
+    const timer = setInterval(() => {
+      setWait((left) => Math.max(0, left - 1));
+      void backend
+        .aiCodeFromInbox()
+        .then(setFound)
+        .catch(() => {});
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [step, signedIn]);
+
+  async function during(work: () => Promise<void>) {
     setBusy(true);
     setResult(null);
     try {
@@ -90,105 +174,248 @@ function OpenWrenAi() {
     }
   }
 
-  if (!signedIn) {
+  const sendCode = () =>
+    during(async () => {
+      await backend.aiSendCode(email);
+      setCode("");
+      setFound(null);
+      setWait(60);
+      setStep("code");
+    });
+
+  const signIn = (address: string, withCode: string) =>
+    during(async () => {
+      try {
+        await setSetting("ai_account", await backend.aiSignIn(address, withCode));
+        setStep("offer");
+        setHandover(null);
+      } finally {
+        setCode("");
+      }
+    });
+
+  const panel = "mt-2 rounded-[14px] border border-line bg-sel p-5";
+  const main = "inline-flex h-11 items-center gap-2 rounded-xl bg-brand px-5 font-semibold text-white hover:opacity-90 disabled:opacity-60";
+  const quiet = "inline-flex h-11 items-center rounded-xl border border-edge bg-card px-4 text-ink hover:bg-hover disabled:opacity-60";
+
+  // The welcome page in the browser handed a sign-in over. Any web page could open such a link, so it is only offered.
+  if (handover && !signedIn) {
     return (
-      <div className="mt-2">
-        <p className="mb-3 text-[13px] text-ink2">A subscription with nothing to set up, which pays for OpenWren. 3 days free, then $12 a month. The model runs in the EU or the US, as you choose, and the service stores none of your text.</p>
-        {!sent && (
-          <Button variant="primary" className="mb-3" onClick={() => void backend.openLink(`${OPENWREN_AI}/sign-up`)}>
-            Start free trial
-          </Button>
-        )}
-        {sent ? (
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void step(async () => {
-                await setSetting("ai_account", await backend.aiSignIn(email, code));
-                setCode("");
-                setSent(false);
-              });
-            }}
-          >
-            <label className="w-44">
-              <span className={fieldCaption}>The 6-digit code mailed to you</span>
-              <input className={fieldBox} value={code} inputMode="numeric" maxLength={6} autoComplete="one-time-code" autoFocus onChange={(e) => setCode(e.target.value)} />
-            </label>
-            <Button type="submit" variant="primary" disabled={busy || code.trim().length !== 6}>
-              {busy ? "Signing in…" : "Sign in"}
-            </Button>
-            <Button type="button" onClick={() => setSent(false)}>
-              Back
-            </Button>
-          </form>
-        ) : (
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void step(async () => {
-                await backend.aiSendCode(email);
-                setSent(true);
-              });
-            }}
-          >
-            <label className="min-w-0 flex-1">
-              <span className={fieldCaption}>Already subscribed? Sign in with your email address</span>
-              <input className={fieldBox} type="email" value={email} autoComplete="email" spellCheck={false} onChange={(e) => setEmail(e.target.value)} />
-            </label>
-            <Button type="submit" disabled={busy || !email.includes("@")}>
-              {busy ? "Sending…" : "Send me a code"}
-            </Button>
-          </form>
-        )}
-        <div className="mt-2 flex min-h-5">
-          <Outcome result={result ?? (sent ? { ok: true, text: "If this address has an account, a code is on its way." } : null)} />
+      <section className={panel} aria-label="Sign in to OpenWren AI">
+        <h3 className="text-[19px] font-semibold">Sign in to OpenWren AI?</h3>
+        <p className="mt-1 text-ink2">
+          Your browser asked OpenWren to sign in as <span className="selectable font-semibold text-ink">{handover.email}</span>. Go on only if you just started a trial or signed in there yourself.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button type="button" className={main} disabled={busy} onClick={() => void signIn(handover.email, handover.code)}>
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+          <button type="button" className={quiet} onClick={() => setHandover(null)}>
+            Not now
+          </button>
+          <Outcome result={result} />
         </div>
-      </div>
+      </section>
+    );
+  }
+
+  if (!signedIn && step === "offer") {
+    return (
+      <section className={panel} aria-label="OpenWren AI">
+        <span className="rounded-full bg-card px-2.5 py-0.5 text-xs font-medium text-brand">3 days free</span>
+        <h3 className="mt-2 text-xl font-semibold">Nothing to set up</h3>
+        <p className="mt-1 text-ink2">One subscription, and summaries, drafts and answers work. It also pays for OpenWren.</p>
+        <ul className="mt-4 grid grid-cols-3 gap-2.5 text-[13px]">
+          {[
+            ["EU or US", "You choose where the model runs."],
+            ["Masked first", "Names and numbers stay on this computer."],
+            ["Not stored", "The service keeps none of your text."],
+          ].map(([title, text]) => (
+            <li key={title} className="rounded-[10px] bg-card px-3 py-2.5">
+              <div className="font-semibold">{title}</div>
+              <div className="text-ink2">{text}</div>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <button type="button" className={main} onClick={() => void backend.openLink(`${OPENWREN_AI}/sign-up`)}>
+            Start the free trial
+            <IconExternalLink size={16} />
+          </button>
+          <button type="button" className={quiet} onClick={() => (setResult(null), setStep("email"))}>
+            I already subscribed
+          </button>
+        </div>
+        <p className="mt-3 text-[13px] text-ink2">Then $12 a month, before tax. The trial starts in your browser and takes a minute. Cancel any time.</p>
+      </section>
+    );
+  }
+
+  if (!signedIn) {
+    const back = (
+      <IconButton label="Back" onClick={() => (setResult(null), setStep(step === "code" ? "email" : "offer"))}>
+        <IconArrowLeft size={18} />
+      </IconButton>
+    );
+    if (step === "email") {
+      return (
+        <section className={panel} aria-label="Sign in to OpenWren AI">
+          <div className="flex items-start gap-2.5">
+            {back}
+            <div>
+              <h3 className="text-[19px] font-semibold">Sign in to OpenWren AI</h3>
+              <p className="text-ink2">There is no password. We mail you a 6-digit code.</p>
+            </div>
+          </div>
+          <form
+            className="mt-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendCode();
+            }}
+          >
+            <label>
+              <span className={fieldCaption}>Email address</span>
+              <input className={`${fieldBox} h-11`} type="email" value={email} autoComplete="email" spellCheck={false} autoFocus onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+            </label>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button type="submit" className={main} disabled={busy || !email.includes("@")}>
+                {busy ? "Sending…" : "Send me the code"}
+              </button>
+              <Outcome result={result} />
+            </div>
+          </form>
+        </section>
+      );
+    }
+    return (
+      <section className={panel} aria-label="Sign in to OpenWren AI">
+        <div className="flex items-start gap-2.5">
+          {back}
+          <div>
+            <h3 className="text-[19px] font-semibold">Enter the code we mailed you</h3>
+            <p className="text-ink2">
+              If <span className="selectable font-semibold text-ink">{email}</span> has an account, a code is on its way.
+            </p>
+          </div>
+        </div>
+        {found && found !== code && (
+          <div className="mt-4 flex items-center gap-3 rounded-xl bg-card px-3 py-2.5 text-[14px]">
+            <IconMail size={18} className="flex-none text-brand" />
+            <span className="min-w-0 flex-1">
+              The code just arrived in your inbox here: <strong className="font-semibold">{found}</strong>
+            </span>
+            <button type="button" className="h-8 flex-none rounded-lg bg-soft px-3.5 font-semibold text-on-soft" disabled={busy} onClick={() => void signIn(email, found)}>
+              Use it
+            </button>
+          </div>
+        )}
+        <form
+          className="mt-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void signIn(email, code);
+          }}
+        >
+          <CodeBoxes
+            value={code}
+            onChange={(typed) => {
+              setCode(typed);
+              // The sixth digit signs in; no need to reach for the button.
+              if (typed.length === 6 && !busy) void signIn(email, typed);
+            }}
+          />
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button type="submit" className={main} disabled={busy || code.length !== 6}>
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
+            {wait > 0 ? (
+              <span className="text-[13px] text-ink2">
+                No mail? Send again in 0:{String(wait).padStart(2, "0")}
+              </span>
+            ) : (
+              <button type="button" className="text-[13px] text-ink2 underline hover:text-ink" disabled={busy} onClick={() => void sendCode()}>
+                Send the code again
+              </button>
+            )}
+            <Outcome result={result} />
+          </div>
+        </form>
+      </section>
     );
   }
 
   const region = settings.ai_region === "us" ? "us" : "eu";
+  const daysLeft = trialDaysLeft(account?.trialEnds, new Date());
+  const state = !account ? null : !account.paid ? "ended" : daysLeft > 0 ? "trial" : "paid";
   return (
-    <div className="mt-2">
-      <p className="mb-3 text-[13px] text-ink2">
-        Signed in as <span className="selectable text-ink">{settings.ai_account}</span>.{" "}
-        {account && (account.paid ? "Your subscription is running." : <span className="text-danger">Your subscription has ended, so the AI features are off. "Manage billing" starts it again.</span>)}
-      </p>
-      <div className={fieldCaption}>Where the model runs</div>
-      <div className="mb-1 flex gap-2" role="radiogroup" aria-label="Where the model runs">
-        <Chip on={region === "eu"} onClick={() => void setSetting("ai_region", "eu")}>
-          European Union
-        </Chip>
-        <Chip on={region === "us"} onClick={() => void setSetting("ai_region", "us")}>
-          United States
-        </Chip>
+    <section className="mt-2 rounded-[14px] border border-edge" aria-label="Your OpenWren AI account">
+      <div className="flex items-center gap-3 border-b border-edge px-4 py-3.5">
+        <span aria-hidden="true" className="flex h-[38px] w-[38px] flex-none items-center justify-center rounded-full bg-soft font-semibold text-on-soft">
+          {(settings.ai_account ?? "?").charAt(0).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="selectable truncate font-semibold">{settings.ai_account}</div>
+          <div className="text-[13px] text-ink2">
+            {state === "trial" && `Free until ${day(account!.trialEnds!)}, then $12 a month`}
+            {state === "paid" && "$12 a month, before tax"}
+            {state === "ended" && 'The AI features are off for this account. "Manage billing" starts it again.'}
+          </div>
+        </div>
+        {state && (
+          <span className={`flex flex-none items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium ${state === "ended" ? "bg-warn text-on-warn" : "bg-soft text-on-soft"}`}>
+            <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-current" />
+            {state === "trial" ? `Trial, ${daysLeft} ${daysLeft === 1 ? "day" : "days"} left` : state === "paid" ? "Subscribed" : "Ended"}
+          </span>
+        )}
       </div>
-      <p className="mb-3 text-[13px] text-ink2">Your text is handled by Claude Haiku on Amazon Bedrock inside that region, and Amazon keeps none of it.</p>
+      <div className="flex items-center gap-3.5 border-b border-edge px-4 py-3.5">
+        <div className="min-w-0 flex-1">
+          <div>Where the model runs</div>
+          <div className="text-[13px] text-ink2">Claude Haiku on Amazon Bedrock, inside that region. Your text is not kept.</div>
+        </div>
+        <Switch
+          small
+          label="Where the model runs"
+          value={region}
+          options={[
+            ["eu", "Europe"],
+            ["us", "United States"],
+          ]}
+          onChange={(where) => void setSetting("ai_region", where)}
+        />
+      </div>
       {account && (
-        <p className="mb-3 text-[13px] text-ink2">
-          Used today: {tokens(account.usedToday)} of {tokens(account.dailyLimit)} tokens. Last 7 days: {tokens(account.usedThisWeek)} of {tokens(account.weeklyLimit)}.
-        </p>
+        <div className="flex flex-col gap-3 border-b border-edge px-4 py-3.5">
+          <Usage label="Today" used={account.usedToday} limit={account.dailyLimit} of="daily" />
+          <Usage label="Last 7 days" used={account.usedThisWeek} limit={account.weeklyLimit} of="weekly" />
+          <span className="text-[13px] text-ink2">Reading and answering mail stays far below the limits. The daily one starts again at midnight UTC.</span>
+        </div>
       )}
-      <div className="flex items-center gap-2">
-        <Button disabled={busy} onClick={() => void step(async () => setResult({ ok: true, text: await backend.aiTest() }))}>
-          {busy ? "Asking…" : "Test"}
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+        <Button onClick={() => void backend.openLink(`${OPENWREN_AI}/account`)}>
+          Manage billing
+          <IconExternalLink size={14} />
         </Button>
-        <Button onClick={() => void backend.openLink(`${OPENWREN_AI}/account`)}>Manage billing</Button>
-        <Button
+        <Button disabled={busy} onClick={() => void during(async () => (await backend.aiTest(), setResult({ ok: true, text: "Working" })))}>
+          {busy ? "Checking…" : "Check the connection"}
+        </Button>
+        <Outcome result={result} />
+        <span className="flex-1" />
+        <button
+          type="button"
+          className="h-[34px] rounded-full px-3 text-ink2 hover:bg-hover hover:text-ink"
           onClick={() =>
-            void step(async () => {
+            void during(async () => {
               await backend.aiSignOut();
               await setSetting("ai_account", "");
             })
           }
         >
           Sign out
-        </Button>
-        <Outcome result={result} />
+        </button>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -202,6 +429,11 @@ function Model() {
   const [busy, setBusy] = useState(false);
   const refresh = () => void backend.aiStatus().then(setStatus).catch(() => {});
   useEffect(refresh, []);
+  const handover = useStore((s) => s.aiHandover);
+  // A sign-in handed over from the service's welcome page means the service is what the user wants.
+  useEffect(() => {
+    if (handover && settings.ai_provider !== "openwren") void setSetting("ai_provider", "openwren");
+  }, [handover]);
   const ours = settings.ai_provider === "openwren";
 
   /** Saves a key that was typed, then asks the server one short question that holds no mail. */
@@ -244,10 +476,21 @@ function Model() {
   return (
     <>
       <p className="mb-4 text-[13px] text-ink2">Nothing is sent until a model is set up, and then only when you ask for a summary, a draft or an answer.</p>
-      <div className={heading}>Model</div>
-      <Choice on={!ours} onChoose={() => void setSetting("ai_provider", "own")} title="Your own key">
-        {!ours && (
-          <div className="mt-2">
+      <div className={heading}>Where the model comes from</div>
+      <Switch
+        label="Where the model comes from"
+        value={ours ? "openwren" : "own"}
+        options={[
+          ["openwren", "OpenWren AI"],
+          ["own", "Your own server and key"],
+        ]}
+        onChange={(provider) => void setSetting("ai_provider", provider)}
+      />
+      <div className="mb-5">
+        {ours ? (
+          <OpenWrenAi />
+        ) : (
+          <div className="mt-2 rounded-[14px] border border-edge p-4">
             <p className="mb-3 text-[13px] text-ink2">Any server that speaks the OpenAI API, including one you run yourself. The key is kept in the system keyring.</p>
             <div className="grid grid-cols-2 gap-3">
               <label className="col-span-2">
@@ -285,11 +528,6 @@ function Model() {
             </div>
           </div>
         )}
-      </Choice>
-      <div className="mb-5">
-        <Choice on={ours} onChoose={() => void setSetting("ai_provider", "openwren")} title="OpenWren AI">
-          {ours && <OpenWrenAi />}
-        </Choice>
       </div>
 
       <div className={heading}>What it may do</div>

@@ -34,6 +34,10 @@ this Worker's memory.
   not believed: it only makes the service ask Polar for the customer's state.
   A running trial or subscription creates or updates the row in `users`.
   Nothing else creates an account.
+- **From the browser to the app.** After the checkout the welcome page waits
+  for that account to exist, then signs this browser in and offers "Open
+  OpenWren": a link (`openwren://ai/sign-in?...`) that carries a fresh
+  one-time code. The mail app shows the address and asks before it uses it.
 - **Signing in.** An email address, then the code mailed to it. The browser
   gets a cookie; the mail app gets a token that only reaches the model routes
   and the account's status. Tokens last 90 days and are not stored: each is

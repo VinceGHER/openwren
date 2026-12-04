@@ -292,10 +292,18 @@ export interface AiAccount {
   email: string;
   /** True while a trial or a paid subscription is running. */
   paid: boolean;
+  /** When the free trial ends (an ISO date and time), while one is running. */
+  trialEnds?: string | null;
   usedToday: number;
   usedThisWeek: number;
   dailyLimit: number;
   weeklyLimit: number;
+}
+
+/** A sign-in handed over by OpenWren AI's welcome page; used only after the user agrees. */
+export interface AiHandover {
+  email: string;
+  code: string;
 }
 
 /** One request to a model, as listed in Settings. */

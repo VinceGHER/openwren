@@ -4,6 +4,7 @@ import type {
   Account,
   AccountUpdate,
   AiAccount,
+  AiHandover,
   AiAnswer,
   AiPreview,
   AiRequestInput,
@@ -172,6 +173,12 @@ export interface Backend {
   aiSignOut(): Promise<void>;
   /** OpenWren AI: the account, or null when this computer is not signed in. */
   aiAccount(): Promise<AiAccount | null>;
+  /** OpenWren AI: the sign-in code mailed in the last 10 minutes, if that mail is in an inbox here. */
+  aiCodeFromInbox(): Promise<string | null>;
+  /** OpenWren AI: the sign-in handed over by a link from its welcome page, once. */
+  aiTakeHandover(): Promise<AiHandover | null>;
+  /** The app was opened with such a link while it was running. */
+  onAiHandover(listener: () => void): Unsubscribe;
   /** Sends a question alone, without any mail, and returns what to search the mailbox for. */
   aiPlan(question: string): Promise<SearchPlan>;
   /** What a request would send. Sends nothing. */
@@ -278,6 +285,9 @@ const tauriBackend: Backend = {
   aiSignIn: (email, code) => invoke("ai_sign_in", { email, code }),
   aiSignOut: () => invoke("ai_sign_out"),
   aiAccount: () => invoke("ai_account"),
+  aiCodeFromInbox: () => invoke("ai_code_from_inbox"),
+  aiTakeHandover: () => invoke("ai_take_handover"),
+  onAiHandover: (listener) => subscribe("ai-handover", listener),
   aiPlan: (question) => invoke("ai_plan", { question }),
   aiPreview: (request) => invoke("ai_preview", { request }),
   aiRun: (request, edited) => invoke("ai_run", { request, edited: edited ?? null }),

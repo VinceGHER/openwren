@@ -22,6 +22,8 @@ use crate::{db, AppState};
 const KEY_ENTRY: &str = "ai-api-key";
 /// The keyring entry that holds the sign-in to OpenWren AI, the paid service.
 const TOKEN_ENTRY: &str = "openwren-ai-token";
+/// The address the service mails its sign-in codes from. A code mail's subject starts with the code.
+const CODE_SENDER: &str = "no-reply@openwren.app";
 /// Where OpenWren AI lives. Its model routes speak the same format as any other server.
 const OPENWREN_AI: &str = "https://ai.openwren.app";
 /// A long conversation is cut to its latest messages, and each message to this many characters.
@@ -562,10 +564,63 @@ pub struct Account {
     email: String,
     /// True while a trial or a paid subscription is running.
     paid: bool,
+    /// When the free trial ends, while one is running.
+    #[serde(default)]
+    trial_ends: Option<String>,
     used_today: u64,
     used_this_week: u64,
     daily_limit: u64,
     weekly_limit: u64,
+}
+
+/// The code in the subject of one of the service's code mails, such as "482913 is your OpenWren AI code".
+fn code_in_subject(subject: &str) -> Option<String> {
+    let (code, rest) = subject.trim().split_once(' ')?;
+    (code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) && rest == "is your OpenWren AI code").then(|| code.to_string())
+}
+
+/// The sign-in code the service mailed in the last 10 minutes, if that mail has reached one of
+/// the inboxes here. The user is offered it; nothing is used without their click.
+#[tauri::command]
+pub fn ai_code_from_inbox(state: State<'_, AppState>) -> Result<Option<String>> {
+    let subjects = db::recent_subjects_from(&db::lock(&state.db), CODE_SENDER, crate::now() - 600)?;
+    Ok(subjects.iter().find_map(|subject| code_in_subject(subject)))
+}
+
+/// A sign-in handed over by the service's welcome page, through a link such as
+/// `openwren://ai/sign-in?email=ada@example.org&code=482913`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Handover {
+    email: String,
+    code: String,
+}
+
+/// The handover waiting for the interface to pick up. Any web page can make such a link, so it
+/// is never acted on here: the interface shows the address and asks before signing in.
+static HANDOVER: std::sync::Mutex<Option<Handover>> = std::sync::Mutex::new(None);
+
+fn read_link(link: &str) -> Option<Handover> {
+    let url = reqwest::Url::parse(link).ok()?;
+    if url.scheme() != "openwren" || url.host_str() != Some("ai") || url.path() != "/sign-in" {
+        return None;
+    }
+    let value = |name: &str| url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
+    let (email, code) = (value("email")?, value("code")?);
+    let plausible = email.len() <= 254 && email.contains('@') && !email.chars().any(|c| c.is_control() || c.is_whitespace());
+    (plausible && code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())).then_some(Handover { email, code })
+}
+
+/// Keep the handover among the words the app was started with, if there is one. True when there was.
+pub fn take_link(args: &[String]) -> bool {
+    let Some(handover) = args.iter().find_map(|arg| read_link(arg)) else { return false };
+    *HANDOVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handover);
+    true
+}
+
+/// The waiting handover, once.
+#[tauri::command]
+pub fn ai_take_handover() -> Option<Handover> {
+    HANDOVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
 }
 
 /// The account at the service, or None when this computer is not signed in (any more).
@@ -1021,6 +1076,32 @@ mod tests {
         assert!(!error.contains("sign-in") && !error.contains("subscription"), "{error}");
         ai_sign_out().await.unwrap();
         assert!(ai_account().await.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_code_is_read_only_from_the_services_own_subject() {
+        assert_eq!(code_in_subject("482913 is your OpenWren AI code").as_deref(), Some("482913"));
+        for other in ["Your code is 482913", "48291 is your OpenWren AI code", "4829134 is your OpenWren AI code", "482913 is your Other code", ""] {
+            assert_eq!(code_in_subject(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_handover_link_is_read_strictly() {
+        let read = read_link("openwren://ai/sign-in?email=ada%40example.org&code=482913").unwrap();
+        assert_eq!(read, Handover { email: "ada@example.org".into(), code: "482913".into() });
+        for bad in [
+            "https://ai/sign-in?email=ada%40example.org&code=482913",
+            "openwren://other/sign-in?email=ada%40example.org&code=482913",
+            "openwren://ai/sign-out?email=ada%40example.org&code=482913",
+            "openwren://ai/sign-in?email=ada&code=482913",
+            "openwren://ai/sign-in?email=ada%40example.org&code=48291",
+            "openwren://ai/sign-in?email=ada%40example.org&code=abcdef",
+            "openwren://ai/sign-in?email=a%20b%40example.org&code=482913",
+            "--hidden",
+        ] {
+            assert_eq!(read_link(bad), None, "{bad}");
+        }
     }
 
     #[tokio::test]

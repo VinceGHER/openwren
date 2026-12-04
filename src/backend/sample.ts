@@ -269,6 +269,8 @@ const settings = new Map<string, string>();
 const aiSent: AiSent[] = [];
 const aiSummaries = new Map<number, AiAnswer>();
 const contactNotes = new Map<string, string[]>([["laurence@contoso.example", ["Handles expenses and refunds", "Likes short mails, one request each"]]]);
+/** When the preview last "mailed" a sign-in code. */
+let aiCodeAsked = 0;
 const aiHost = () => {
   if (settings.get("ai_provider") === "openwren") return `ai.openwren.app (${(settings.get("ai_region") ?? "eu").toUpperCase()})`;
   try {
@@ -563,6 +565,7 @@ export const sampleBackend: Backend = {
   aiTest: async () => (settings.get("ai_provider") === "openwren" ? `OpenWren AI answered, from the ${(settings.get("ai_region") ?? "eu").toUpperCase()}.` : `${aiHost() || "The sample server"} answered with the model ${settings.get("ai_model") ?? ""}.`),
   aiSendCode: async (email) => {
     if (!email.includes("@")) throw new Error("Enter an email address.");
+    aiCodeAsked = Date.now();
   },
   // The preview accepts any six digits.
   aiSignIn: async (email, code) => {
@@ -573,7 +576,11 @@ export const sampleBackend: Backend = {
   aiSignOut: async () => {
     settings.delete("ai_token");
   },
-  aiAccount: async () => (settings.has("ai_token") ? { email: settings.get("ai_account") ?? "you@example.org", paid: true, usedToday: 412_000, usedThisWeek: 1_362_000, dailyLimit: 1_500_000, weeklyLimit: 5_000_000 } : null),
+  // The preview "finds" a code a few seconds after one was asked for.
+  aiCodeFromInbox: async () => (aiCodeAsked && Date.now() - aiCodeAsked > 4000 ? "482913" : null),
+  aiTakeHandover: async () => null,
+  onAiHandover: () => () => {},
+  aiAccount: async () => (settings.has("ai_token") ? { email: settings.get("ai_account") ?? "you@example.org", paid: true, trialEnds: new Date(Date.now() + 2 * 86_400_000).toISOString(), usedToday: 412_000, usedThisWeek: 1_362_000, dailyLimit: 1_500_000, weeklyLimit: 5_000_000 } : null),
   aiPlan: async (question) => {
     const id = aiSent.length + 1;
     aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: "search", subject: question, host: aiHost(), result: "sent", reason: "" }, text: `The question: ${question}` });

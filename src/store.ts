@@ -7,7 +7,7 @@ import { SIGNATURE_CID, hasPicture, signatureHtml } from "./lib/signature";
 import { whatsNew } from "./lib/whatsNew";
 import type { WhatsNew } from "./lib/whatsNew";
 import type {
-  AiAnswer,
+  AiAnswer, AiHandover,
   AiPreview,
   AiRequestInput,
   AiSent,
@@ -110,6 +110,9 @@ interface State {
   sentShown: AiSent | null;
   /** A question asked of the mailbox, with its answer once that has arrived. The list shows its sources. */
   answer: { question: string; busy: boolean; result: AiAnswer | null } | null;
+  /** A sign-in to OpenWren AI handed over by its welcome page, waiting for the user to agree in Settings. */
+  aiHandover: AiHandover | null;
+  setAiHandover: (handover: AiHandover | null) => void;
   /** User preferences, as stored (all strings). */
   settings: Record<string, string>;
 
@@ -421,6 +424,8 @@ export const useStore = create<State>((set, get) => {
     sendPreview: null,
     sentShown: null,
     answer: null,
+    aiHandover: null,
+    setAiHandover: (aiHandover) => set({ aiHandover }),
 
     init: async () => {
       if (started) return; // React's strict mode runs effects twice in development
@@ -433,6 +438,18 @@ export const useStore = create<State>((set, get) => {
       backend.onProgress((p) => set((s) => ({ progress: { ...s.progress, [p.accountId]: p } })));
       backend.onUpdate((update) => set({ update }));
       void backend.updateStatus().then((update) => set({ update })).catch(() => {});
+      // A link from OpenWren AI's welcome page opened the app: show Settings, AI, where the user is asked.
+      const pickUpHandover = () =>
+        void backend
+          .aiTakeHandover()
+          .then((handover) => {
+            if (!handover) return;
+            set({ aiHandover: handover });
+            get().setDialog("settings", "ai");
+          })
+          .catch(() => {});
+      backend.onAiHandover(pickUpHandover);
+      pickUpHandover();
       backend.onSendFailed((f) => get().showToast(`"${f.subject || "(no subject)"}" could not be sent and will be retried. ${f.error}`));
       backend.onSentCopyFailed((f) => get().showToast(`"${f.subject || "(no subject)"}" was sent, but no copy could be saved in Sent. ${f.error}`));
       const info = backend.appInfo().catch((e) => (console.error("app_info failed", e), null));

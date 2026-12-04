@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aiOn, answerHtml, neverSendEntry, neverSendList, quotedTail } from "./ai";
+import { trialDaysLeft, usagePercent, aiOn, answerHtml, neverSendEntry, neverSendList, quotedTail } from "./ai";
 
 describe("aiOn", () => {
   it("is off until it is switched on and a server and a model are entered", () => {
@@ -17,6 +17,23 @@ describe("aiOn", () => {
     const settings = { ai_consent: "yes", ai_server: "https://api.example.com/v1", ai_model: "small", ai_write: "off" };
     expect(aiOn(settings, "write")).toBe(false);
     expect(aiOn(settings, "ask")).toBe(true);
+  });
+});
+
+describe("the account's numbers", () => {
+  const now = new Date("2026-12-04T12:00:00Z");
+  it("counts a started trial day as a day left", () => {
+    expect(trialDaysLeft("2026-12-07T12:41:00Z", now)).toBe(4);
+    expect(trialDaysLeft("2026-12-04T13:00:00Z", now)).toBe(1);
+    expect(trialDaysLeft("2026-12-04T11:00:00Z", now)).toBe(0);
+    for (const none of [null, undefined, "", "soon"]) expect(trialDaysLeft(none, now)).toBe(0);
+  });
+  it("shows usage as a percentage that never hides a little use or passes 100", () => {
+    expect(usagePercent(412_000, 1_500_000)).toBe(27);
+    expect(usagePercent(10, 1_500_000)).toBe(1);
+    expect(usagePercent(0, 1_500_000)).toBe(0);
+    expect(usagePercent(2_000_000, 1_500_000)).toBe(100);
+    expect(usagePercent(5, 0)).toBe(0);
   });
 });
 

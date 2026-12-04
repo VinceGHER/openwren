@@ -9,6 +9,18 @@ export function aiModelReady(settings: Record<string, string>): boolean {
   return !!settings.ai_server?.trim() && !!settings.ai_model?.trim();
 }
 
+/** Whole days of a free trial that are left, counting a started day; 0 when it is over or there is none. */
+export function trialDaysLeft(trialEnds: string | null | undefined, now: Date): number {
+  const end = trialEnds ? Date.parse(trialEnds) : NaN;
+  return Number.isNaN(end) ? 0 : Math.max(0, Math.ceil((end - now.getTime()) / 86_400_000));
+}
+
+/** How much of a limit is used, as a whole percentage from 0 to 100. Any use at all shows as at least 1. */
+export function usagePercent(used: number, limit: number): number {
+  if (!(limit > 0) || !(used > 0)) return 0;
+  return Math.min(100, Math.max(1, Math.round((used / limit) * 100)));
+}
+
 /** True when the AI features are switched on, a model is set up and this feature is not switched off. */
 export function aiOn(settings: Record<string, string>, feature: "summaries" | "write" | "ask"): boolean {
   return settings.ai_consent === "yes" && aiModelReady(settings) && settings[`ai_${feature}`] !== "off";

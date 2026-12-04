@@ -1959,12 +1959,20 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![autostart::HIDDEN])));
     builder
         // Starting OpenWren again shows the window of the one already running.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)))
+        // Started with a link from OpenWren AI's welcome page, it hands that sign-in to the interface.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if ai::take_link(&args) {
+                let _ = app.emit("ai-handover", ());
+            }
+            show_window(app)
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            // A first start from such a link: the interface asks for it once it is up.
+            ai::take_link(&std::env::args().collect::<Vec<_>>());
             let dir = app.path().app_data_dir()?;
             adopt_old_data(&dir);
             std::fs::create_dir_all(&dir)?;
@@ -2102,6 +2110,8 @@ pub fn run() {
             ai::ai_sign_in,
             ai::ai_sign_out,
             ai::ai_account,
+            ai::ai_code_from_inbox,
+            ai::ai_take_handover,
             ai::ai_plan,
             ai::ai_preview,
             ai::ai_run,

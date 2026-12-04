@@ -1069,6 +1069,13 @@ pub fn save_ai_summary(conn: &Connection, message_id: i64, text: &str, request_i
     Ok(())
 }
 
+/// The subjects of the newest messages from one address since a time, newest first.
+pub fn recent_subjects_from(conn: &Connection, address: &str, since: i64) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT subject FROM messages WHERE from_address = ?1 COLLATE NOCASE AND date >= ?2 ORDER BY date DESC LIMIT 5")?;
+    let rows = stmt.query_map(rusqlite::params![address, since], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Every name the mailbox knows: of the people mail was exchanged with, and of the accounts' owner.
 /// They are what is hidden as names before text goes to a model.
 pub fn known_names(conn: &Connection) -> Result<Vec<String>> {
