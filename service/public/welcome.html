@@ -10,20 +10,26 @@
   <body data-page="welcome">
     <header>
       <a class="brand" href="/"><img src="/openwren-logo.svg" alt="" />OpenWren AI</a>
-      <nav><a href="/sign-in">Sign in</a></nav>
+      <nav><a href="/account">Your account</a></nav>
     </header>
-    <main class="small">
-      <h1>You are in</h1>
-      <div class="card">
-        <p>Thank you. Your account is set up as soon as Polar confirms the trial, which usually takes a few seconds.</p>
-        <h2>Next, in OpenWren</h2>
-        <ul>
-          <li>Open Settings, then AI.</li>
-          <li>Choose OpenWren AI and enter your email address.</li>
-          <li>Type the code we mail you. That is all.</li>
-        </ul>
-        <div class="row"><a class="button" href="/sign-in">See my account</a></div>
-      </div>
+    <main class="small wide-card">
+      <section class="card form">
+        <div id="waiting">
+          <h1>Thank you</h1>
+          <p class="quiet" id="waiting-text">Confirming your trial with Polar. This takes a few seconds.</p>
+        </div>
+        <div id="started" hidden>
+          <span class="badge-ok"><svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg></span>
+          <h1 id="started-title">Your free trial has started</h1>
+          <p class="quiet" id="started-text"></p>
+          <div class="next">
+            <h2>One step left: connect the app</h2>
+            <a class="button primary wide" id="open-app" href="/sign-in">Open OpenWren</a>
+            <p class="quiet">This signs the app in for you. If nothing opens: in OpenWren go to Settings, AI, choose OpenWren AI and sign in with your email address.</p>
+          </div>
+          <p class="links"><a href="/account">Manage the subscription</a><a href="https://openwren.app/download/">Download OpenWren</a></p>
+        </div>
+      </section>
     </main>
     <footer>
       <a href="/privacy">Privacy</a>

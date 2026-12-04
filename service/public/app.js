@@ -34,12 +34,49 @@ const number = (value) => Number(value).toLocaleString("en");
 
 // ---------- sign-up and sign-in: an address, then the code mailed to it ----------
 
+/** Six boxes that behave as one field: typing moves on, Backspace moves back, a pasted code fills them all. */
+function codeBoxes(onFull) {
+  const boxes = [...document.querySelectorAll("#digits .digit")];
+  const value = () => boxes.map((box) => box.value).join("");
+  const fill = (text, from) => {
+    const digits = text.replace(/\D/g, "").slice(0, boxes.length - from);
+    [...digits].forEach((digit, i) => (boxes[from + i].value = digit));
+    boxes[Math.min(from + digits.length, boxes.length - 1)].focus();
+    if (value().length === boxes.length) onFull();
+  };
+  boxes.forEach((box, i) => {
+    box.addEventListener("input", () => {
+      const typed = box.value;
+      box.value = "";
+      fill(typed, i);
+    });
+    box.addEventListener("keydown", (event) => {
+      if (event.key === "Backspace" && !box.value && i > 0) {
+        boxes[i - 1].value = "";
+        boxes[i - 1].focus();
+      }
+    });
+    box.addEventListener("paste", (event) => {
+      event.preventDefault();
+      fill(event.clipboardData.getData("text"), 0);
+    });
+  });
+  return {
+    value,
+    clear() {
+      boxes.forEach((box) => (box.value = ""));
+      boxes[0].focus();
+    },
+  };
+}
+
 function emailThenCode(purpose, onCode) {
   const emailStep = $("email-step");
   const codeStep = $("code-step");
   let email = "";
   let turnstile = "";
   let widget;
+  let countdown;
 
   if (purpose === "sign-up") {
     // The person check. Its answer is sent along with the request for a code.
@@ -50,34 +87,65 @@ function emailThenCode(purpose, onCode) {
     });
   }
 
+  /** The service mails one address at most once a minute; the page counts that minute down. */
+  function startCountdown() {
+    let left = 60;
+    clearInterval(countdown);
+    $("resend").hidden = true;
+    $("resend-wait").hidden = false;
+    const show = () => ($("resend-time").textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`);
+    show();
+    countdown = setInterval(() => {
+      left -= 1;
+      show();
+      if (left <= 0) {
+        clearInterval(countdown);
+        $("resend-wait").hidden = true;
+        $("resend").hidden = false;
+      }
+    }, 1000);
+  }
+
+  async function askForCode() {
+    try {
+      await send("/api/code", { email, purpose, turnstile });
+    } finally {
+      // A Turnstile answer works once.
+      if (widget !== undefined) window.turnstile.reset(widget);
+      turnstile = "";
+    }
+    startCountdown();
+  }
+
+  const submitCode = () => during(codeStep.querySelector("button[type=submit]"), () => onCode(email, boxes.value()).catch((error) => (boxes.clear(), Promise.reject(error))));
+  const boxes = codeBoxes(submitCode);
+
   emailStep.addEventListener("submit", (event) => {
     event.preventDefault();
     during(emailStep.querySelector("button"), async () => {
       email = $("email").value.trim();
-      try {
-        await send("/api/code", { email, purpose, turnstile });
-      } finally {
-        // A Turnstile answer works once.
-        if (widget !== undefined) window.turnstile.reset(widget);
-        turnstile = "";
-      }
+      await askForCode();
       $("sent-to").textContent = email;
       emailStep.hidden = true;
       codeStep.hidden = false;
-      $("code").focus();
+      document.querySelector("main").classList.add("alone");
+      boxes.clear();
     });
   });
 
   codeStep.addEventListener("submit", (event) => {
     event.preventDefault();
-    during(codeStep.querySelector("button[type=submit]"), () => onCode(email, $("code").value.trim()));
+    submitCode();
   });
+
+  $("resend").addEventListener("click", (event) => during(event.currentTarget, askForCode));
 
   $("back").addEventListener("click", () => {
     showError(null);
-    $("code").value = "";
+    clearInterval(countdown);
     codeStep.hidden = true;
     emailStep.hidden = false;
+    document.querySelector("main").classList.remove("alone");
     $("email").focus();
   });
 }
@@ -107,6 +175,29 @@ if (page === "sign-in") {
 if (page === "welcome") {
   // Polar adds values of its own to the address; this page has no use for them, so they are taken out of the address bar and the history.
   history.replaceState(null, "", location.pathname);
+  const day = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  let tries = 0;
+  // The account appears when Polar's webhook has arrived, usually within seconds. Ask until then.
+  const ask = () =>
+    send("/api/handover", {}).then(
+      (answer) => {
+        if (answer.ready) {
+          $("started-title").textContent = answer.trialEnds ? "Your free trial has started" : "Your subscription has started";
+          $("started-text").textContent = answer.trialEnds ? `Free until ${day(answer.trialEnds)}, then $12 a month, before tax. Your account is ${answer.email}.` : `$12 a month, before tax. Your account is ${answer.email}.`;
+          $("open-app").href = answer.link;
+          $("waiting").hidden = true;
+          $("started").hidden = false;
+        } else if (answer.known && ++tries < 30) {
+          setTimeout(ask, 2000);
+        } else {
+          $("waiting-text").textContent = answer.known
+            ? "Polar has not confirmed the trial yet. It can take a few minutes. Then sign in from OpenWren: Settings, AI, OpenWren AI."
+            : "To use it, open OpenWren, go to Settings, AI, choose OpenWren AI and sign in with your email address.";
+        }
+      },
+      () => ($("waiting-text").textContent = "To use it, open OpenWren, go to Settings, AI, choose OpenWren AI and sign in with your email address."),
+    );
+  ask();
 }
 
 // ---------- the account ----------

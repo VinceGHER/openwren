@@ -10,30 +10,50 @@
   <body data-page="sign-up">
     <header>
       <a class="brand" href="/"><img src="/openwren-logo.svg" alt="" />OpenWren AI</a>
-      <nav><a href="/sign-in">Sign in</a></nav>
+      <nav><span class="quiet">Already subscribed? <a href="/sign-in">Sign in</a></span></nav>
     </header>
-    <main class="small">
-      <h1>Start the free trial</h1>
-      <p class="quiet">3 days free, then $12 a month before tax. Cancel any time.</p>
-      <div class="card">
+    <main class="two">
+      <section class="offer" id="offer">
+        <span class="pill">3 days free</span>
+        <h1>Try OpenWren AI</h1>
+        <p class="lead">Summaries, drafts and answers in OpenWren, with nothing to set up.</p>
+        <p class="price">$12 <small>a month after the trial, before tax. Cancel any time.</small></p>
+        <ul class="ticks">
+          <li><svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>You choose where the model runs: the EU or the US.</li>
+          <li><svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>Names, addresses and numbers are masked on your computer first.</li>
+          <li><svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>We keep your email address and a daily usage count. Never your text.</li>
+          <li><svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>It pays for OpenWren, which stays free.</li>
+        </ul>
+      </section>
+      <section class="card form" aria-label="Start the free trial">
         <form id="email-step">
-          <label for="email">Your email address</label>
+          <ol class="steps" aria-label="Step 1 of 3"><li class="now"><span>1</span>Email</li><li class="rule" aria-hidden="true"></li><li class=""><span>2</span>Code</li><li class="rule" aria-hidden="true"></li><li class=""><span>3</span>Card</li></ol>
+          <h2>What is your email address?</h2>
+          <p class="quiet">It is your account. There is no password: we mail you a code each time you sign in.</p>
+          <label for="email">Email address</label>
           <input id="email" type="email" autocomplete="email" required autofocus />
           <div id="check"></div>
-          <button class="primary wide" type="submit">Send me a code</button>
-          <p class="quiet">We mail you a 6-digit code to make sure the address is yours. There is no password.</p>
+          <button class="primary wide" type="submit">Send me the code<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 18l6-6M13 6l6 6" /></svg></button>
+          <p class="quiet">Nothing is charged today. Polar, our payment partner, asks for a card in step 3 and charges it only when the 3 days are over.</p>
         </form>
         <form id="code-step" hidden>
-          <p>We sent a code to <strong id="sent-to"></strong>.</p>
-          <label for="code">The 6-digit code</label>
-          <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required />
-          <button class="primary wide" type="submit">Continue to payment</button>
-          <p class="quiet"><button type="button" id="back" class="link">Use another address</button></p>
+          <ol class="steps" aria-label="Step 2 of 3"><li class="done"><span><svg viewBox="0 0 24 24" role="img" aria-label="Done"><path d="M5 12l5 5L20 7" /></svg></span>Email</li><li class="rule" aria-hidden="true"></li><li class="now"><span>2</span>Code</li><li class="rule" aria-hidden="true"></li><li class=""><span>3</span>Card</li></ol>
+          <h2>Check your inbox</h2>
+          <p class="quiet">We mailed a 6-digit code to <strong id="sent-to"></strong>. <button type="button" id="back" class="link">Change</button></p>
+          <div class="digits" id="digits" role="group" aria-label="The 6-digit code">
+            <input class="digit" inputmode="numeric" autocomplete="one-time-code" maxlength="1" aria-label="Digit 1" />
+            <input class="digit" inputmode="numeric" autocomplete="off" maxlength="1" aria-label="Digit 2" />
+            <input class="digit" inputmode="numeric" autocomplete="off" maxlength="1" aria-label="Digit 3" />
+            <input class="digit" inputmode="numeric" autocomplete="off" maxlength="1" aria-label="Digit 4" />
+            <input class="digit" inputmode="numeric" autocomplete="off" maxlength="1" aria-label="Digit 5" />
+            <input class="digit" inputmode="numeric" autocomplete="off" maxlength="1" aria-label="Digit 6" />
+          </div>
+          <button class="primary wide" type="submit">Continue to the card<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 18l6-6M13 6l6 6" /></svg></button>
+          <p class="quiet split"><span>The code works for 10 minutes. You can paste it.</span><span id="resend-wait">No mail? Send again in <span id="resend-time">1:00</span></span><button type="button" id="resend" class="link" hidden>Send the code again</button></p>
         </form>
         <p class="error" id="error" role="alert"></p>
         <p class="note" id="already" hidden>This address already has a running subscription. <a href="/sign-in">Sign in</a> instead.</p>
-      </div>
-      <p class="quiet">On the next page Polar asks for a card. Nothing is charged during the 3 days.</p>
+      </section>
     </main>
     <footer>
       <a href="/privacy">Privacy</a>

@@ -41,7 +41,7 @@ interface Outside {
   mailWorks: boolean;
   turnstilePasses: boolean;
   /** Polar's customers by our id. */
-  customers: Record<string, { email: string; subscriptions: { id: string; product_id: string }[] }>;
+  customers: Record<string, { email: string; subscriptions: { id: string; product_id: string; status?: string; trial_end?: string }[] }>;
   /** Checkouts Polar was asked to make, and the customer each is for. */
   checkouts: { id: string; external_customer_id: string; customer_email: string; success_url: string }[];
   ended: string[];
@@ -105,7 +105,7 @@ async function outside(url: string, init?: RequestInit): Promise<Response> {
 
 beforeEach(() => {
   db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(join(import.meta.dirname, "../migrations/0001_accounts.sql"), "utf8"));
+  for (const file of ["0001_accounts.sql", "0002_trial_end.sql"]) db.exec(readFileSync(join(import.meta.dirname, "../migrations", file), "utf8"));
   limited = new Set();
   const limiter = { limit: async ({ key }: { key: string }) => ({ success: !limited.has(key) }) };
   env = {
@@ -230,10 +230,53 @@ describe("signing up", () => {
     expect(users()).toHaveLength(0);
     out.customers[id].subscriptions = [{ id: "sub_9", product_id: PRODUCT }];
     expect((await polarSays(id)).status).toBe(200);
-    expect(users()).toEqual([{ id, email: "new@example.org", paid: 1, token_version: 0 }]);
+    expect(users()).toEqual([{ id, email: "new@example.org", paid: 1, token_version: 0, trial_end: null }]);
     // The same delivery again changes nothing.
     await polarSays(id);
     expect(users()).toHaveLength(1);
+  });
+
+  it("signs the new customer in from the welcome page once the account exists, and hands the app a code", async () => {
+    await page("/api/code", { email: "new@example.org", purpose: "sign-up", turnstile: "human" });
+    const started = await page("/api/checkout", { email: "new@example.org", code: out.mails[0].code });
+    const pending = started.headers.get("Set-Cookie")!.split(";")[0];
+    expect(pending).toMatch(/^__Host-openwren-new=/);
+    const id = out.checkouts[0].external_customer_id;
+    // Before Polar's webhook: known, not ready, nothing granted.
+    const early = await page("/api/handover", {}, { Cookie: pending });
+    expect(await early.json()).toEqual({ known: true, ready: false });
+    expect(early.headers.get("Set-Cookie")).toBeNull();
+    out.customers[id] = { email: "new@example.org", subscriptions: [{ id: "sub_9", product_id: PRODUCT, status: "trialing", trial_end: "2026-12-07T10:00:00Z" }] };
+    await polarSays(id);
+    const done = await page("/api/handover", {}, { Cookie: pending });
+    const body = (await done.json()) as { ready: boolean; email: string; trialEnds: string; link: string };
+    expect(body).toMatchObject({ ready: true, email: "new@example.org", trialEnds: "2026-12-07T10:00:00.000Z" });
+    // The browser is signed in.
+    const session = (done.headers as unknown as { getSetCookie(): string[] }).getSetCookie().find((c) => c.startsWith("__Host-openwren="))!.split(";")[0];
+    expect(((await (await get("/api/account", { Cookie: session })).json()) as any).trialEnds).toBe("2026-12-07T10:00:00.000Z");
+    // The link's code signs the app in, once.
+    const link = new URL(body.link);
+    expect(`${link.protocol}//${link.host}${link.pathname}`).toBe("openwren://ai/sign-in");
+    const fromLink = { email: link.searchParams.get("email"), code: link.searchParams.get("code") };
+    expect((await app("/api/token", fromLink)).status).toBe(200);
+    expect((await app("/api/token", fromLink)).status).toBe(403);
+  });
+
+  it("hands nothing over without the cookie from this browser's own sign-up, or from another site", async () => {
+    await adaSubscribes();
+    expect(await (await page("/api/handover", {})).json()).toEqual({ known: false });
+    expect(await (await page("/api/handover", {}, { Cookie: `__Host-openwren-new=${ADA}.9999999999.${"0".repeat(64)}` })).json()).toEqual({ known: false });
+    expect((await page("/api/handover", {}, { Origin: "https://evil.example" })).status).toBe(403);
+    expect(codes()).toHaveLength(0);
+  });
+
+  it("forgets the trial's end once the trial is over", async () => {
+    out.customers[ADA] = { email: "ada@example.org", subscriptions: [{ id: "sub_1", product_id: PRODUCT, status: "trialing", trial_end: "2026-12-07T10:00:00Z" }] };
+    await polarSays(ADA);
+    expect(users()[0].trial_end).toBe("2026-12-07T10:00:00.000Z");
+    out.customers[ADA].subscriptions = [{ id: "sub_1", product_id: PRODUCT, status: "active" }];
+    await polarSays(ADA);
+    expect(users()[0]).toMatchObject({ paid: 1, trial_end: null });
   });
 
   it("does not count a subscription to some other product", async () => {
@@ -346,7 +389,7 @@ describe("signing in with a code", () => {
     expect(set).toMatch(/^__Host-openwren=v1\.web\./);
     for (const flag of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) expect(set).toContain(flag);
     const account = await get("/api/account", { Cookie: set.split(";")[0] });
-    expect(await account.json()).toEqual({ email: "ada@example.org", paid: true, usedToday: 0, usedThisWeek: 0, dailyLimit: 1000, weeklyLimit: 3000 });
+    expect(await account.json()).toEqual({ email: "ada@example.org", paid: true, trialEnds: null, usedToday: 0, usedThisWeek: 0, dailyLimit: 1000, weeklyLimit: 3000 });
   });
 });
 

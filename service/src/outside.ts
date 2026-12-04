@@ -43,6 +43,8 @@ export interface CustomerState {
   email: string;
   /** Ids of this customer's subscriptions to our product that are running (trial or paid). */
   subscriptions: string[];
+  /** When the free trial ends, while one is running. */
+  trialEnd: string | null;
 }
 
 /** What Polar knows of a customer: "none" when it has no such customer, "failed" when it could not be asked. */
@@ -50,9 +52,10 @@ export async function customerState(p: Polar, id: string): Promise<CustomerState
   const { status, json } = await polar(p, "GET", `/v1/customers/external/${id}/state`);
   if (status === 404) return "none";
   if (status !== 200 || typeof json.email !== "string") return "failed";
-  const active = Array.isArray(json.active_subscriptions) ? (json.active_subscriptions as { id?: unknown; product_id?: unknown }[]) : [];
-  const subscriptions = active.filter((s) => s?.product_id === p.product && typeof s.id === "string").map((s) => s.id as string);
-  return { email: json.email.trim().toLowerCase(), subscriptions };
+  const active = Array.isArray(json.active_subscriptions) ? (json.active_subscriptions as { id?: unknown; product_id?: unknown; status?: unknown; trial_end?: unknown }[]) : [];
+  const ours = active.filter((s) => s?.product_id === p.product && typeof s.id === "string");
+  const trial = ours.find((s) => s.status === "trialing" && typeof s.trial_end === "string" && !Number.isNaN(Date.parse(s.trial_end)));
+  return { email: json.email.trim().toLowerCase(), subscriptions: ours.map((s) => s.id as string), trialEnd: trial ? new Date(trial.trial_end as string).toISOString() : null };
 }
 
 /** A link into Polar's own pages for this customer: invoices, card, cancel. */

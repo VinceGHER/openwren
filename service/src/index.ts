@@ -6,6 +6,7 @@
 // The database holds accounts, waiting sign-in codes and token counts only.
 
 import { CODE_SECONDS, RESEND_SECONDS, cleanEmail, codeHash, judge, newCode, type Waiting } from "./codes";
+import { hex, hmac, same } from "./crypto";
 import { fromConverse, toConverse, toOpenAi } from "./converse";
 import { blockedUntil, setting, shift, used, utcDay } from "./limits";
 import { converse, createCheckout, customerState, endSubscription, isUuid, localModel, mailCode, passedTurnstile, portalUrl, type Aws, type Fetch, type Polar } from "./outside";
@@ -56,6 +57,7 @@ interface User {
   email: string;
   paid: number;
   token_version: number;
+  trial_end: string | null;
 }
 
 const COOKIE = "__Host-openwren";
@@ -112,14 +114,14 @@ async function readJson(request: Request, limit: number): Promise<Record<string,
 
 // ---------- the database ----------
 
-async function rows<T>(env: Env, sql: string, ...values: (string | number)[]): Promise<T[]> {
+async function rows<T>(env: Env, sql: string, ...values: (string | number | null)[]): Promise<T[]> {
   return (await env.DB.prepare(sql).bind(...values).all<T>()).results;
 }
-async function run(env: Env, sql: string, ...values: (string | number)[]): Promise<number> {
+async function run(env: Env, sql: string, ...values: (string | number | null)[]): Promise<number> {
   return (await env.DB.prepare(sql).bind(...values).run()).meta?.changes ?? 0;
 }
-const userById = async (env: Env, id: string) => (await rows<User>(env, "SELECT id, email, paid, token_version FROM users WHERE id = ?", id))[0];
-const userByEmail = async (env: Env, email: string) => (await rows<User>(env, "SELECT id, email, paid, token_version FROM users WHERE email = ?", email))[0];
+const userById = async (env: Env, id: string) => (await rows<User>(env, "SELECT id, email, paid, token_version, trial_end FROM users WHERE id = ?", id))[0];
+const userByEmail = async (env: Env, email: string) => (await rows<User>(env, "SELECT id, email, paid, token_version, trial_end FROM users WHERE email = ?", email))[0];
 const usageOf = (env: Env, id: string, today: string) => rows<{ day: string; tokens: number }>(env, "SELECT day, tokens FROM usage WHERE user_id = ? AND day >= ?", id, shift(today, -6));
 
 // ---------- who is asking ----------
@@ -129,10 +131,10 @@ const ipOf = (request: Request) => request.headers.get("CF-Connecting-IP") ?? "u
 /** True for a request the browser sent from this service's own pages. Other sites, and the other openwren.app sites, fail this. */
 const fromOwnPage = (request: Request, env: Env) => request.headers.get("Origin") === env.ORIGIN;
 
-function cookieToken(request: Request): string | null {
+function cookieValue(request: Request, wanted: string): string | null {
   for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
     const [name, ...value] = part.trim().split("=");
-    if (name === COOKIE) return value.join("=");
+    if (name === wanted) return value.join("=");
   }
   return null;
 }
@@ -144,12 +146,22 @@ function cookieToken(request: Request): string | null {
  */
 async function signedIn(request: Request, env: Env, now: Date, kind: Kind): Promise<User | null> {
   const bearer = request.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
-  const raw = kind === "web" ? cookieToken(request) : bearer;
+  const raw = kind === "web" ? cookieValue(request, COOKIE) : bearer;
   const token = raw ? readToken(raw, seconds(now)) : null;
   if (!token || token.kind !== kind) return null;
   const user = await userById(env, token.id);
   return user && (await tokenHolds(env.SECRET, token, user.token_version)) ? user : null;
 }
+
+/**
+ * After the code step of sign-up the browser carries this for an hour: the id the checkout was
+ * made for, signed. It is no sign-in. Once Polar's webhook has created that account, the welcome
+ * page trades it for one (see `handover`), so a new customer is not asked for a second code.
+ */
+const PENDING = "__Host-openwren-new";
+const PENDING_SECONDS = 60 * 60;
+const pendingSignature = async (env: Env, id: string, expires: number) => hex(await hmac(env.SECRET, `pending:${id}:${expires}`));
+const pendingCookie = (value: string, maxAge: number) => `${PENDING}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 
 const cookie = (token: string, maxAge: number) => `${COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 
@@ -218,17 +230,17 @@ async function refresh(env: Env, world: World, id: string): Promise<boolean> {
   const state = await customerState(polarOf(env, world), id);
   if (state === "failed") return false;
   if (state === "none") {
-    await run(env, "UPDATE users SET paid = 0 WHERE id = ?", id);
+    await run(env, "UPDATE users SET paid = 0, trial_end = NULL WHERE id = ?", id);
     return true;
   }
   const paid = state.subscriptions.length > 0 ? 1 : 0;
   const user = await userById(env, id);
   try {
-    if (user) await run(env, "UPDATE users SET email = ?, paid = ? WHERE id = ?", state.email, paid, id);
-    else if (paid) await run(env, "INSERT INTO users (id, email, paid) VALUES (?, ?, 1)", id, state.email);
+    if (user) await run(env, "UPDATE users SET email = ?, paid = ?, trial_end = ? WHERE id = ?", state.email, paid, state.trialEnd, id);
+    else if (paid) await run(env, "INSERT INTO users (id, email, paid, trial_end) VALUES (?, ?, 1, ?)", id, state.email, state.trialEnd);
   } catch {
     // The address at Polar already belongs to another account here. Keep the addresses as they are.
-    if (user) await run(env, "UPDATE users SET paid = ? WHERE id = ?", paid, id);
+    if (user) await run(env, "UPDATE users SET paid = ?, trial_end = ? WHERE id = ?", paid, state.trialEnd, id);
   }
   return true;
 }
@@ -246,7 +258,39 @@ async function checkout(request: Request, env: Env, world: World): Promise<Respo
   // Someone who was a customer before keeps their id; a new one gets an id that is stored only once Polar reports the subscription.
   const id = user?.id ?? crypto.randomUUID();
   const url = await createCheckout(polarOf(env, world), id, email, `${env.ORIGIN}/welcome`);
-  return url ? json(200, { url }) : sorry(502, "The payment page could not be opened. Try again in a minute.");
+  if (!url) return sorry(502, "The payment page could not be opened. Try again in a minute.");
+  const expires = seconds(world.now) + PENDING_SECONDS;
+  return json(200, { url }, { "Set-Cookie": pendingCookie(`${id}.${expires}.${await pendingSignature(env, id, expires)}`, PENDING_SECONDS) });
+}
+
+/**
+ * The welcome page asks this until the account exists. Then the browser that proved the address
+ * before the checkout is signed in, and gets a link that signs the mail app in: it carries a
+ * fresh sign-in code, which works once and for 10 minutes like a mailed one.
+ */
+async function handover(request: Request, env: Env, world: World): Promise<Response> {
+  if (!fromOwnPage(request, env)) return sorry(403, "Start from the sign-up page.");
+  if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
+  const [id, expiry, signature] = (cookieValue(request, PENDING) ?? "").split(".");
+  const expires = Number(expiry);
+  const now = seconds(world.now);
+  if (!isUuid(id) || !Number.isSafeInteger(expires) || expires <= now || !signature || !same(signature, await pendingSignature(env, id, expires))) return json(200, { known: false });
+  const user = await userById(env, id);
+  // Polar's webhook has not arrived yet: the page asks again in a moment.
+  if (!user?.paid) return json(200, { known: true, ready: false });
+  const code = newCode();
+  await run(
+    env,
+    "INSERT INTO codes (email, hash, expires, tries) VALUES (?, ?, ?, 0) ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0",
+    user.email,
+    await codeHash(env.SECRET, user.email, code),
+    now + CODE_SECONDS,
+  );
+  const link = `openwren://ai/sign-in?${new URLSearchParams({ email: user.email, code })}`;
+  const headers = new Headers({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  headers.append("Set-Cookie", cookie(await makeToken(env.SECRET, "web", user.id, user.token_version, now), TOKEN_SECONDS));
+  headers.append("Set-Cookie", pendingCookie("", 0));
+  return new Response(JSON.stringify({ known: true, ready: true, email: user.email, trialEnds: user.trial_end, link }), { status: 200, headers });
 }
 
 async function webhook(request: Request, env: Env, world: World): Promise<Response> {
@@ -290,7 +334,7 @@ async function account(request: Request, env: Env, world: World): Promise<Respon
   const today = utcDay(world.now);
   const usage = await usageOf(env, user.id, today);
   const limits = limitsOf(env);
-  return json(200, { email: user.email, paid: user.paid === 1, usedToday: used(usage, today).today, usedThisWeek: used(usage, today).week, dailyLimit: limits.daily, weeklyLimit: limits.weekly });
+  return json(200, { email: user.email, paid: user.paid === 1, trialEnds: user.paid === 1 ? user.trial_end : null, usedToday: used(usage, today).today, usedThisWeek: used(usage, today).week, dailyLimit: limits.daily, weeklyLimit: limits.weekly });
 }
 
 /** The signed-in browser account for a route that changes something, or the refusal to send instead. */
@@ -373,6 +417,7 @@ const ROUTES: Record<string, Route> = {
   "GET /api/config": async (_request, env) => json(200, { turnstileSiteKey: env.TURNSTILE_SITE_KEY }),
   "POST /api/code": sendCode,
   "POST /api/checkout": checkout,
+  "POST /api/handover": handover,
   "POST /api/sign-in": (request, env, world) => signIn(request, env, world, "web"),
   "POST /api/token": (request, env, world) => signIn(request, env, world, "app"),
   "POST /api/sign-out": (request, env, world) => signOut(request, env, world, false),
