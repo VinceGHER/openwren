@@ -5,7 +5,7 @@ import { base64, hmac } from "../src/crypto";
 import { blockedUntil, setting, shift, used } from "../src/limits";
 import { signedHeaders } from "../src/sigv4";
 import { TOKEN_SECONDS, makeToken, readToken, tokenHolds } from "../src/tokens";
-import { fromPolar } from "../src/webhook";
+import { fromPolar, signingKey } from "../src/webhook";
 
 const SECRET = "a-test-secret-of-some-length";
 
@@ -144,19 +144,20 @@ describe("AWS signing", () => {
 });
 
 describe("webhooks", () => {
-  const secret = "polar_whs_test";
+  const secret = "whsec_dGVzdC1zZWNyZXQ="; // "test-secret"
   const body = '{"type":"customer.state_changed"}';
-  const signed = async (timestamp: number, key = secret) => new Headers({ "webhook-id": "msg_1", "webhook-timestamp": String(timestamp), "webhook-signature": `v1,${base64(await hmac(key, `msg_1.${timestamp}.${body}`))}` });
+  const signed = async (timestamp: number, key = secret) => new Headers({ "webhook-id": "msg_1", "webhook-timestamp": String(timestamp), "webhook-signature": `v1,${base64(await hmac(signingKey(key)!, `msg_1.${timestamp}.${body}`))}` });
 
   it("accepts Polar's signature", async () => {
     expect(await fromPolar(secret, await signed(1000), body, 1010)).toBe(true);
   });
 
   it("refuses another key, a changed body, an old delivery and missing headers", async () => {
-    expect(await fromPolar(secret, await signed(1000, "someone-else"), body, 1010)).toBe(false);
+    expect(await fromPolar(secret, await signed(1000, "whsec_c29tZW9uZS1lbHNl"), body, 1010)).toBe(false);
     expect(await fromPolar(secret, await signed(1000), `${body} `, 1010)).toBe(false);
     expect(await fromPolar(secret, await signed(1000), body, 1000 + 301)).toBe(false);
     expect(await fromPolar(secret, new Headers(), body, 1010)).toBe(false);
     expect(await fromPolar("", await signed(1000), body, 1010)).toBe(false);
+    expect(await fromPolar("not-a-secret", await signed(1000), body, 1010)).toBe(false);
   });
 });

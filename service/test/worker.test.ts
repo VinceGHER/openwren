@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { base64, hmac } from "../src/crypto";
+import { signingKey } from "../src/webhook";
 import { handle, type Env, type World } from "../src/index";
 
 function fakeD1(db: DatabaseSync) {
@@ -110,7 +111,7 @@ beforeEach(() => {
     POLAR_API: "https://polar.test",
     POLAR_PRODUCT: PRODUCT,
     POLAR_TOKEN: "polar-token",
-    POLAR_WEBHOOK_SECRET: "whs",
+    POLAR_WEBHOOK_SECRET: "whsec_d2hz",
     AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
     AWS_SECRET_ACCESS_KEY: "secret",
     REGION_EU: "eu-central-1",
@@ -157,7 +158,7 @@ const codes = () => db.prepare("SELECT email, tries FROM codes").all() as Record
 async function polarSays(id: string, options: { secret?: string; at?: number } = {}) {
   const body = JSON.stringify({ type: "customer.state_changed", data: { external_id: id, email: "from-the-payload@example.org", active_subscriptions: [{ id: "forged", product_id: PRODUCT }] } });
   const timestamp = String(options.at ?? Math.floor(clock.getTime() / 1000));
-  const signature = base64(await hmac(options.secret ?? "whs", `msg_1.${timestamp}.${body}`));
+  const signature = base64(await hmac(signingKey(options.secret ?? "whsec_d2hz")!, `msg_1.${timestamp}.${body}`));
   return handle(new Request(`${ORIGIN}/webhooks/polar`, { method: "POST", headers: { "webhook-id": "msg_1", "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` }, body }), env, world());
 }
 
@@ -236,7 +237,7 @@ describe("signing up", () => {
 
   it("refuses a forged or stale webhook", async () => {
     out.customers[ADA] = { email: "ada@example.org", subscriptions: [{ id: "sub_1", product_id: PRODUCT }] };
-    expect((await polarSays(ADA, { secret: "guessed" })).status).toBe(403);
+    expect((await polarSays(ADA, { secret: "whsec_Z3Vlc3NlZA==" })).status).toBe(403);
     expect((await polarSays(ADA, { at: Math.floor(clock.getTime() / 1000) - 3600 })).status).toBe(403);
     expect(users()).toHaveLength(0);
   });
