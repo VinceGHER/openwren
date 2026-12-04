@@ -115,7 +115,7 @@ function OpenWrenAi() {
               <span className={fieldCaption}>The 6-digit code mailed to you</span>
               <input className={fieldBox} value={code} inputMode="numeric" maxLength={6} autoComplete="one-time-code" autoFocus onChange={(e) => setCode(e.target.value)} />
             </label>
-            <Button variant="primary" disabled={busy || code.trim().length !== 6}>
+            <Button type="submit" variant="primary" disabled={busy || code.trim().length !== 6}>
               {busy ? "Signing in…" : "Sign in"}
             </Button>
             <Button type="button" onClick={() => setSent(false)}>
@@ -137,7 +137,9 @@ function OpenWrenAi() {
               <span className={fieldCaption}>Already subscribed? Sign in with your email address</span>
               <input className={fieldBox} type="email" value={email} autoComplete="email" spellCheck={false} onChange={(e) => setEmail(e.target.value)} />
             </label>
-            <Button disabled={busy || !email.includes("@")}>{busy ? "Sending…" : "Send me a code"}</Button>
+            <Button type="submit" disabled={busy || !email.includes("@")}>
+              {busy ? "Sending…" : "Send me a code"}
+            </Button>
           </form>
         )}
         <div className="mt-2 flex min-h-5">
