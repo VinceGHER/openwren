@@ -49,6 +49,8 @@ interface Outside {
   /** Requests that reached the model: the address and the body. */
   modelCalls: { url: string; body: any; headers: Record<string, string> }[];
   modelAnswer: { status: number; body: unknown };
+  /** Requests that reached a model on the developer's computer. */
+  localCalls: any[];
 }
 
 let db: DatabaseSync;
@@ -72,6 +74,10 @@ async function outside(url: string, init?: RequestInit): Promise<Response> {
   if (hostname.startsWith("bedrock-runtime.")) {
     out.modelCalls.push({ url, body: JSON.parse(body), headers: init!.headers as Record<string, string> });
     return answer(out.modelAnswer.status, out.modelAnswer.body);
+  }
+  if (hostname === "localhost" && pathname === "/v1/chat/completions") {
+    out.localCalls.push(JSON.parse(body));
+    return answer(200, { choices: [{ message: { role: "assistant", content: "A local answer." } }] });
   }
   if (hostname === "polar.test") {
     if (!out.polarWorks) return answer(500, {});
@@ -134,6 +140,7 @@ beforeEach(() => {
     ended: [],
     polarWorks: true,
     modelCalls: [],
+    localCalls: [],
     modelAnswer: { status: 200, body: { output: { message: { role: "assistant", content: [{ text: "A short summary." }] } }, stopReason: "end_turn", usage: { inputTokens: 90, outputTokens: 10 } } },
   };
   clock = new Date("2026-12-04T10:00:00Z");
@@ -418,6 +425,19 @@ describe("the model", () => {
     await ask(token, "us");
     expect(out.modelCalls[1].url).toBe("https://bedrock-runtime.us-east-1.amazonaws.com/model/us.model-v1%3A0/converse");
     expect(usage()).toEqual([{ day: "2026-12-04", tokens: 200 }]);
+  });
+
+  it("uses a model on the developer's computer when told to, and never on the real service", async () => {
+    const token = await appToken();
+    env.DEV_MODEL_URL = "http://localhost:11434/v1";
+    await ask(token);
+    expect(out.modelCalls).toHaveLength(1); // the real address: Bedrock as always
+    env.ORIGIN = "http://localhost:8788";
+    const response = await ask(token);
+    expect(((await response.json()) as any).choices[0].message.content).toBe("A local answer.");
+    expect(out.modelCalls).toHaveLength(1);
+    expect(out.localCalls[0]).toMatchObject({ model: "local", messages: [{ role: "system", content: "Summarise." }, { role: "user", content: "The mail." }] });
+    expect(usage()[0].tokens).toBeGreaterThan(100);
   });
 
   it("stores nothing of the request or the answer", async () => {

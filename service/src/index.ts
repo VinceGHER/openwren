@@ -8,7 +8,7 @@
 import { CODE_SECONDS, RESEND_SECONDS, cleanEmail, codeHash, judge, newCode, type Waiting } from "./codes";
 import { fromConverse, toConverse, toOpenAi } from "./converse";
 import { blockedUntil, setting, shift, used, utcDay } from "./limits";
-import { converse, createCheckout, customerState, endSubscription, isUuid, mailCode, passedTurnstile, portalUrl, type Aws, type Fetch, type Polar } from "./outside";
+import { converse, createCheckout, customerState, endSubscription, isUuid, localModel, mailCode, passedTurnstile, portalUrl, type Aws, type Fetch, type Polar } from "./outside";
 import { TOKEN_SECONDS, makeToken, readToken, tokenHolds, type Kind } from "./tokens";
 import { fromPolar } from "./webhook";
 
@@ -39,8 +39,10 @@ export interface Env {
   MAIL_FROM: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET: string;
-  /** Local development only: see sendCode. */
+  /** Local development only, and honoured only while ORIGIN is a localhost address: see `onThisComputer`. */
   DEV_CODE?: string;
+  DEV_MODEL_URL?: string;
+  DEV_MODEL_NAME?: string;
 }
 
 /** The clock and the network, as parameters so tests can set both. */
@@ -57,6 +59,13 @@ interface User {
 }
 
 const COOKIE = "__Host-openwren";
+
+/**
+ * True for a copy of the service running on a developer's own computer. Only then do the DEV_
+ * variables count: DEV_CODE in place of a mailed code, DEV_MODEL_URL in place of Bedrock.
+ * On the real service ORIGIN is its https address, so setting them there does nothing.
+ */
+const onThisComputer = (env: Env) => env.ORIGIN.startsWith("http://localhost");
 const SMALL_BODY = 4 * 1024;
 /** The largest model request. The mail app sends far less; this stops the service being used as a general relay for huge texts. */
 const MODEL_BODY = 256 * 1024;
@@ -176,8 +185,7 @@ async function sendCode(request: Request, env: Env, world: World): Promise<Respo
   // One mail a minute per address at most, so the route cannot be used to fill someone's inbox.
   if (waiting && waiting.expires - CODE_SECONDS + RESEND_SECONDS > now) return json(200, sent);
   // On a developer's own computer there is no mail sender: DEV_CODE is the code, and nothing is mailed.
-  // It counts only while ORIGIN is a localhost address, so setting it on the real service does nothing.
-  const local = env.ORIGIN.startsWith("http://localhost") && /^\d{6}$/.test(env.DEV_CODE ?? "") ? env.DEV_CODE! : null;
+  const local = onThisComputer(env) && /^\d{6}$/.test(env.DEV_CODE ?? "") ? env.DEV_CODE! : null;
   const code = local ?? newCode();
   await run(
     env,
@@ -342,7 +350,7 @@ async function model(request: Request, env: Env, world: World, where: "eu" | "us
   const asked = body && toConverse(body, setting(env.MAX_OUTPUT_TOKENS, 2048));
   if (!asked) return refused(400, "The request could not be read, or it is too long.");
   const [region, profile] = where === "eu" ? [env.REGION_EU, env.MODEL_EU] : [env.REGION_US, env.MODEL_US];
-  const result = await converse(awsOf(env, world), region, profile, asked);
+  const result = onThisComputer(env) && env.DEV_MODEL_URL ? await localModel(world.fetch, env.DEV_MODEL_URL, env.DEV_MODEL_NAME ?? "local", asked) : await converse(awsOf(env, world), region, profile, asked);
   // Bedrock's own error text is never passed on: it could quote the request.
   if (!result.ok) return result.status === 429 || result.status === 503 ? refused(503, "The model is busy. Try again in a moment.") : refused(502, "The model could not be reached.");
   const answer = fromConverse(result.json);

@@ -98,6 +98,28 @@ export async function converse(a: Aws, region: string, model: string, request: C
   return { ok: true, json: await response.json().catch(() => null) };
 }
 
+/**
+ * Local development only: the same request sent to an OpenAI-compatible server on the
+ * developer's computer (Ollama, llama.cpp, a stand-in), answered in Converse's shape so
+ * the rest of the route is the same. Tokens the server does not count are estimated.
+ */
+export async function localModel(fetch: Fetch, server: string, model: string, request: ConverseRequest): Promise<{ ok: true; json: unknown } | { ok: false; status: number }> {
+  const join = (parts: { text: string }[]) => parts.map((part) => part.text).join("\n\n");
+  const messages = [...(request.system ? [{ role: "system", content: join(request.system) }] : []), ...request.messages.map((turn) => ({ role: turn.role, content: join(turn.content) }))];
+  try {
+    const response = await fetch(`${server.replace(/\/$/, "")}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, max_tokens: request.inferenceConfig.maxTokens }) });
+    if (!response.ok) return { ok: false, status: response.status };
+    const answer = (await response.json()) as { choices?: { message?: { content?: unknown } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    const text = answer.choices?.[0]?.message?.content;
+    if (typeof text !== "string") return { ok: true, json: null };
+    const estimate = (chars: number) => Math.ceil(chars / 4);
+    const sent = messages.reduce((sum, message) => sum + message.content.length, 0);
+    return { ok: true, json: { output: { message: { content: [{ text }] } }, usage: { inputTokens: answer.usage?.prompt_tokens ?? estimate(sent), outputTokens: answer.usage?.completion_tokens ?? estimate(text.length) } } };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
 /** Mails a sign-in code. True when Amazon accepted the mail. */
 export async function mailCode(a: Aws, region: string, from: string, to: string, code: string): Promise<boolean> {
   const response = await aws(a, region, "ses", `https://email.${region}.amazonaws.com/v2/email/outbound-emails`, {

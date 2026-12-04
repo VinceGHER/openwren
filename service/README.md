@@ -67,10 +67,34 @@ pnpm migrate:local
 pnpm dev
 ```
 
-with a `.dev.vars` file (never committed) that sets `ORIGIN=http://localhost:8788`,
-`SECRET` to any long text, and Turnstile's public test keys
-(`TURNSTILE_SITE_KEY=1x00000000000000000000AA`,
-`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`).
+with a `.dev.vars` file (never committed). Everything can run on your own
+computer, with Polar's sandbox as the only outside service:
+
+```
+ORIGIN=http://localhost:8788
+SECRET=any-long-text
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+# No mail is sent: this is the sign-in code.
+DEV_CODE=123456
+# No Bedrock: model requests go to an OpenAI-compatible server here, such as Ollama.
+DEV_MODEL_URL=http://localhost:11434/v1
+DEV_MODEL_NAME=llama3.2
+# Polar's sandbox (https://sandbox.polar.sh): a token, the product's id, the webhook's secret.
+POLAR_API=https://sandbox-api.polar.sh
+POLAR_TOKEN=...
+POLAR_PRODUCT=...
+POLAR_WEBHOOK_SECRET=whsec_...
+```
+
+The Turnstile keys are Cloudflare's public test keys. The `DEV_` variables
+count only while `ORIGIN` is a localhost address. Polar's webhook cannot reach
+`localhost`, so `pnpm dev:tunnel` also opens a Cloudflare quick tunnel and
+prints its address: point the sandbox webhook at `<address>/webhooks/polar`
+(event `customer.state_changed`). The address changes on every start.
+
+The mail app uses a local copy when started with
+`OPENWREN_AI_URL=http://localhost:8788 pnpm tauri dev`.
 
 ## Not yet confirmed against the real services
 
