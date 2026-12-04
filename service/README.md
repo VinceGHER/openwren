@@ -129,6 +129,19 @@ npx wrangler d1 migrations apply openwren-ai-staging --remote --env staging
 npx wrangler secret put <NAME> --env staging
 ```
 
+Staging is kept private with Cloudflare Access (Zero Trust, Free plan), in two
+applications on `ai-staging.openwren.app`:
+
+- **"OpenWren AI staging"**: the whole address; policy "Only me" allows one email
+  address, which signs in with a one-time code.
+- **"OpenWren AI staging open routes"**: policy Bypass for `/webhooks/polar`,
+  `/api/token`, `/api/code`, `/api/account`, `/eu/*` and `/us/*`, the routes
+  Polar and the mail app must reach. They are protected by a signature, a
+  token or a code, not by the login. The more specific path wins.
+
+A new route that something other than a browser must call has to be added to
+the second application, or Access answers it with a login redirect.
+
 Its secrets: `SECRET` (random), `POLAR_TOKEN`, `POLAR_WEBHOOK_SECRET` (the
 sandbox webhook points at `https://ai-staging.openwren.app/webhooks/polar`),
 `TURNSTILE_SECRET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Until the
