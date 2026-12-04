@@ -96,8 +96,11 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
   const assistOn = useStore((s) => aiOn(s.settings, "write"));
   const assist = useHeld(m.id, warned, assistOn) === null && assistOn;
   const [editor, setEditor] = useState<Editor | null>(null);
-  // The note box is there from the start in an empty reply; the cursor stays in the reply itself.
-  const [writing, setWriting] = useState(start.id === undefined && !start.html);
+  // Whether the note box is shown is the user's choice, remembered: the toolbar button switches it.
+  // While it is on, an empty reply opens with the note box, and Reply puts the cursor in it.
+  const noteWanted = useStore((s) => s.settings.ai_write_open !== "off");
+  const setSetting = useStore((s) => s.setSetting);
+  const [writing, setWriting] = useState(noteWanted && start.id === undefined && !start.html);
   const [noteAsked, setNoteAsked] = useState(false);
   const assistActive = useRef(false);
 
@@ -234,13 +237,14 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
           ))}
         </div>
       )}
-      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} focusNote={noteAsked} onActive={(active) => (assistActive.current = active)} />}
+      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} focusNote={noteAsked || open === "asked"} onActive={(active) => (assistActive.current = active)} />}
       <RichText
         className="max-h-[40vh] min-h-28"
         onEditor={setEditor}
         label={`Reply to ${m.fromName || m.fromAddress}`}
         initial={start.html}
-        autoFocus={open === "asked"}
+        // With the note box open, Reply puts the cursor there, not in the text.
+        autoFocus={open === "asked" && !(assist && writing)}
         onChange={(value) => {
           if (value === html.current) return; // the editor also reports its starting text
           html.current = value;
@@ -254,6 +258,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
                 onClick={() => {
                   setNoteAsked(true);
                   setWriting(!writing);
+                  void setSetting("ai_write_open", writing ? "off" : "on");
                 }}
               />
             )}

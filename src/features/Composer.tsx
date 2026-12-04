@@ -197,8 +197,11 @@ export function Composer({ className }: { className: string }) {
   // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
   const assist = useStore((s) => aiOn(s.settings, "write"));
   const [editor, setEditor] = useState<Editor | null>(null);
-  // The note box is there from the start in a new, empty mail; the cursor stays where it was.
-  const [writing, setWriting] = useState(!draft.html && !draft.isReply && !draft.forwarded);
+  // Whether the note box is shown is the user's choice, remembered: the toolbar button switches it.
+  // While it is on, a new, empty mail opens with the note box; the cursor stays where it was.
+  const noteWanted = useStore((s) => s.settings.ai_write_open !== "off");
+  const setSetting = useStore((s) => s.setSetting);
+  const [writing, setWriting] = useState(noteWanted && !draft.html && !draft.isReply && !draft.forwarded);
   const [noteAsked, setNoteAsked] = useState(false);
 
   const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(accountId, draft.isReply, draft.signatureId);
@@ -403,6 +406,7 @@ export function Composer({ className }: { className: string }) {
                 onClick={() => {
                   setNoteAsked(true);
                   setWriting(!writing);
+                  void setSetting("ai_write_open", writing ? "off" : "on");
                 }}
               />
             )}

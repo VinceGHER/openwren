@@ -76,7 +76,7 @@ pub fn held_back(mail: &Mail, never: &[Never]) -> Option<String> {
         return Some("This message holds a sign-in code or a password reset, so it is not sent to a model.".into());
     }
     if mail.warned {
-        return Some("This message carries a warning, so it is not sent to a model.".into());
+        return Some("This message carries a warning, so AI features are disabled.".into());
     }
     None
 }
