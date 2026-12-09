@@ -1,20 +1,21 @@
 ---
 layout: ../layouts/Base.astro
 title: Docs
-fullTitle: "OpenWren docs: Gmail app password, IMAP, search operators"
-description: How to use the OpenWren email client. Adding a Gmail or IMAP account, Proton Mail Bridge, keyboard shortcuts and search operators.
+fullTitle: "OpenWren docs: accounts, AI features, search operators"
+sidebar: true
+description: How to use the OpenWren email client. Adding a Gmail or IMAP account, the AI features, Proton Mail Bridge, keyboard shortcuts and search operators.
 ---
 
-# OpenWren docs: accounts, shortcuts and search operators
+# OpenWren docs
 
-Adding an account, keyboard shortcuts and search.
+<p class="lead">Short answers for setting up and using OpenWren: accounts, the AI features, shortcuts and search operators.</p>
 
-- [Adding an account](#adding-an-account)
-- [Gmail with an app password](#gmail-with-an-app-password)
-- [Proton Mail with Proton Mail Bridge](#proton-mail-with-proton-mail-bridge)
-- [Keyboard shortcuts](#keyboard-shortcuts)
-- [Search](#search)
-- [Privacy features](#privacy-features)
+<div class="grid-4 docs-start">
+  <a class="card" href="#adding-an-account"><h3>Add an account</h3><p>Gmail, Outlook, any IMAP</p></a>
+  <a class="card" href="#ai-features"><h3>AI features</h3><p>Switch on, use, what is sent</p></a>
+  <a class="card" href="#keyboard-shortcuts"><h3>Shortcuts</h3><p>Every key in one list</p></a>
+  <a class="card" href="#search"><h3>Search operators</h3><p>from:, before:, has:</p></a>
+</div>
 
 ## Adding an account
 
@@ -66,6 +67,28 @@ Proton Mail works through [Proton Mail Bridge](https://proton.me/mail/bridge), a
 The password is the one Bridge shows for the account, not your Proton password. The ports are Bridge's defaults; use the ones it shows if you changed them.
 
 "None" is safe here because the connection never leaves your computer, and OpenWren allows it only for a server on this computer. Choosing an encrypted connection to Bridge fails with a certificate error, because Bridge makes its own certificate.
+
+## AI features
+
+The AI features are off until you switch them on, in the welcome screens or with the switch beside the title in Settings → AI. The [AI page](/ai/) says what they send and what they cost.
+
+### Switching them on
+
+- **OpenWren AI:** pick one of your mail addresses and a plan, and press "Start the free trial". The service mails a code, which the app reads from your inbox by itself. Your browser then opens the payment page for the card. When that is done the app carries on; there is no password.
+- **Your own server and key:** enter the server's address, the model's name and a key, then "Test". Any server that speaks the OpenAI API works. "Answer without thinking first" makes models that think before they answer faster; it works with OpenRouter.
+
+### Using them
+
+- **Summarise:** the button above an open message.
+- **Write for me:** a switch in the reply box and in a new mail. Type what the mail should say and press Enter. "Discard" takes the draft out and brings your note back, so you can change it and ask again.
+- **Rewrite:** select text you wrote, say what to change and press Enter. The change is shown in the mail with "Keep" and "Discard".
+
+### What is sent
+
+- Settings → AI → "What may be sent" shows the rules, your never-send list (senders, domains, folders, accounts) and every request of the last 30 days with its exact text.
+- "Show me the text before it is sent" opens each request for you to read, edit or cancel.
+- Settings → AI → "Memory" lists the notes the AI keeps about how you write and about the people you write to. Each can be deleted, and the memory can be switched off.
+- "Show how long each answer took" is for comparing models.
 
 ## Keyboard shortcuts
 

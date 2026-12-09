@@ -1,17 +1,18 @@
 <p align="center">
-  <img src="docs/cover.png" alt="OpenWren: mail that stays yours. A modern, privacy-first, open-source email client, built with Rust and React.">
+  <img src="docs/cover.png" alt="OpenWren: mail that stays yours. A private, open-source email client that writes with you, built with Rust and React.">
 </p>
 
 # OpenWren
 
-A modern, fast, privacy-first email client that keeps your mail on your computer.
-Free and open source, for [Linux, Windows and macOS](https://openwren.app/download/).
-It is built with **Rust** (the engine: sync, search, encryption) and **React**
-(the interface), which makes it small and fast: a 14 MB download that starts in
-about half a second.
+The private mail app that writes with you. Its AI writes a reply from a few words,
+rewrites the text you select and sums up a long conversation, and it sees only what
+you ask about, with personal details masked.
 
-Gmail, Outlook and any IMAP account, one inbox for all of them, search that reaches back
-years, and protection against trackers and phishing built in.
+Free and open source, for [Linux, Windows and macOS](https://openwren.app/download/).
+Gmail, Outlook and any IMAP account in one inbox, mail kept encrypted on your own
+computer, search that reaches back years, and protection against trackers and
+phishing built in. It is built with **Rust** and **React**: a 14 MB download that
+starts in about half a second.
 
 **If you like it, please star it.** It is the simplest way to help the project
 get found.
@@ -30,37 +31,36 @@ it keeps OpenWren free and maintained.
 | --- | --- |
 | ![The inbox with a message open](docs/inbox.png) | ![The inbox in the dark theme](docs/inbox-dark.png) |
 
+## Write with AI
+
+<img src="docs/features/ai.webp" width="720" alt="A short note, &quot;looks good, no changes&quot;, becomes a full reply. One sentence of it is selected and made shorter. Then the conversation is summed up in one line.">
+
+| | |
+| --- | --- |
+| **Write** | Type a few words, such as "yes, Thursday works", and get a full reply or a new mail. |
+| **Rewrite** | Select a sentence and say what to change. The change is shown in the mail before you keep it. |
+| **Summarise** | A long conversation becomes a few lines, with what is asked of you. |
+
+It is built to send as little as possible:
+
+- **Only when you ask**, and you can read the exact text before it goes.
+- **Personal details are masked** on your computer: names, addresses, phone and card numbers.
+- **Nothing is stored** by the service, and the model runs in the EU or the US, as you choose.
+- **Some mail is never sent:** sign-in codes, encrypted mail, and anything on your never-send list.
+
+The AI is optional and off until you switch it on. **OpenWren AI** costs $9 a month
+after 3 free days and needs no setup; it is also what pays for the app's upkeep.
+Or connect **a model server of your own**, such as Ollama, at no charge.
+More on [openwren.app/ai](https://openwren.app/ai/).
+
 ## Why OpenWren
 
-- **Free.** No price, no account with us, no ads. (The AI features can use a model you bring, or OpenWren AI, an optional paid service that has an account.)
+- **Free.** The mail app has no price, no account with us and no ads. Only the optional AI service is paid.
 - **Open source.** Apache-2.0. Every line is public: read it, build it, fork it.
 - **Built because I could not find an email client for Linux that I liked.** I wanted
   something modern, fast and private, so I wrote it.
 - **Private.** Mail is stored encrypted on your computer. Trackers are removed
   and suspicious mail is flagged before you click.
-
-## Fast
-
-Measured on this project's own benchmarks, on an encrypted mailbox of 200,000
-messages (Intel Core Ultra 7 155H laptop, Ubuntu 26.04):
-
-| | |
-| --- | --- |
-| Start the app until the inbox is on screen | **0.6 s** |
-| Open a folder | **0.1 ms** |
-| Open a message | **0.05 ms** |
-| Search for a word found in a few hundred messages | **30 ms** |
-| Search for a word found in most of the mailbox | 185 ms |
-| Sync from a local server | 2,750 headers and 540 message texts per second |
-| Processor use while idle in the tray | 0.2% of one core |
-| Memory with the inbox open | 288 MB, mostly the system web view |
-| Download | 14 MB |
-
-Folder and message times are the database work in the Rust engine; drawing
-them on screen comes on top. Start-up, memory and idle use were measured on a
-50,000-message mailbox.
-
-Method, all numbers and how to rerun them: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Install
 
@@ -203,6 +203,16 @@ Passwords are stored in the system keyring, never in OpenWren's files.
 
 <table>
 <tr>
+<td width="46%"><img src="docs/features/ai.webp" alt="A reply written from a short note, a sentence rewritten in place, and a conversation summed up"></td>
+<td>
+
+**Writes with you**
+
+"Write for me" turns a few words into a reply or a new mail. Select text to have it rewritten, and see the change before you keep it. "Summarise" puts a long conversation into a few lines. Optional, with OpenWren AI or a model of your own, and every request is listed with the exact text that was sent.
+
+</td>
+</tr>
+<tr>
 <td width="46%"><img src="docs/features/accounts.png" alt="The sidebar with All inboxes and three accounts"></td>
 <td>
 
@@ -284,13 +294,39 @@ A short welcome adds your first account and lets you pick the theme, text size a
 </tr>
 </table>
 
+## Fast
+
+Measured on this project's own benchmarks, on an encrypted mailbox of 200,000
+messages (Intel Core Ultra 7 155H laptop, Ubuntu 26.04):
+
+| | |
+| --- | --- |
+| Start the app until the inbox is on screen | **0.6 s** |
+| Open a folder | **0.1 ms** |
+| Open a message | **0.05 ms** |
+| Search for a word found in a few hundred messages | **30 ms** |
+| Search for a word found in most of the mailbox | 185 ms |
+| Sync from a local server | 2,750 headers and 540 message texts per second |
+| Processor use while idle in the tray | 0.2% of one core |
+| Memory with the inbox open | 288 MB, mostly the system web view |
+| Download | 14 MB |
+
+Folder and message times are the database work in the Rust engine; drawing
+them on screen comes on top. Start-up, memory and idle use were measured on a
+50,000-message mailbox.
+
+Method, all numbers and how to rerun them: [docs/benchmarks.md](docs/benchmarks.md).
+
 ## Privacy
 
 OpenWren has no server of its own that sees your mail. It talks to your mail
 servers, and to nobody else unless you ask (showing remote images, signing in
-with Google, unsubscribing). The AI features, off until you switch them on,
-send the text you ask about to the model you chose: your own server, or
-OpenWren AI, a paid service whose server passes the text on and stores none of it.
+with Google, unsubscribing).
+
+The AI features are off until you switch them on. Then the text you ask about,
+and only that, goes to the model you chose, with personal details masked first:
+to your own server, or to OpenWren AI, a paid service whose server passes the
+text on and stores none of it.
 
 Two requests go to the project itself, both set in Settings → Privacy:
 

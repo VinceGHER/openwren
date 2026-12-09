@@ -1,285 +1,131 @@
 ---
 import Base from '../layouts/Base.astro';
-import Screenshot from '../components/Screenshot.astro';
+import Icon from '../components/Icon.astro';
 import OsIcon from '../components/OsIcon.astro';
-import { REPO_URL, SOFTWARE_LD } from '../site';
+import { REPO_URL, SOFTWARE_LD, STARS } from '../site';
+
+const film = 'A short note, "looks good, no changes", becomes a full reply. One sentence of it is selected and made shorter. Then the conversation is summed up in one line.';
 ---
 
 <Base jsonLd={SOFTWARE_LD}>
-  <section class="hero">
-    <h1>A private email client with search that finds everything, fast</h1>
-    <p class="lead">
-      OpenWren is a free, open-source email client for Windows, Mac and Linux. It works with Gmail and any IMAP
-      account. Your mail is kept on your own computer in an encrypted database, one search box covers every account
-      and every year, trackers are removed, and the app talks only to your mail servers.
-    </p>
+  <section class="hero-center">
+    <h1>The private mail app that writes with you</h1>
+    <p class="lead">Replies from a few words, rewrites and summaries. Your mail stays on your computer.</p>
     <div class="actions">
+      <a class="button" href="/download/#linux"><OsIcon os="linux" /> Linux</a>
       <a class="button" href="/download/#windows"><OsIcon os="windows" /> Windows</a>
       <a class="button" href="/download/#macos"><OsIcon os="macos" /> macOS</a>
-      <a class="button" href="/download/#linux"><OsIcon os="linux" /> Linux</a>
-      <a class="button secondary" href={REPO_URL}>
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-          <path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.15c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z" />
-        </svg>
-        Source code
-      </a>
     </div>
+    <p class="muted small">Free and open source. 14 MB. Gmail, Outlook and any IMAP account.</p>
   </section>
 
-  <section class="hero-shot" aria-label="Demo video">
-    <video
-      autoplay
-      muted
-      loop
-      playsinline
-      controls
-      preload="metadata"
-      poster="/screens/demo-poster.jpg"
-      width="1600"
-      height="1000"
-      aria-label="OpenWren in use: reading mail, a warning on a forged message, a mailing with trackers removed, search, and writing a message"
-    >
-      <source src="/screens/demo.webm" type="video/webm" />
-      <source src="/screens/demo.mp4" type="video/mp4" />
+  <figure class="frame film">
+    <video autoplay muted loop playsinline controls preload="metadata" poster="/screens/ai-poster.jpg" width="1600" height="1000" aria-label={film}>
+      <source src="/screens/ai.webm" type="video/webm" />
+      <source src="/screens/ai.mp4" type="video/mp4" />
     </video>
-    <p class="muted caption">Half a minute of OpenWren, recorded on sample mail.</p>
-  </section>
+  </figure>
 
-  <section class="pair search">
-    <div>
-      <h2>Search that finds it</h2>
-      <p>
-        Every message is indexed on your computer, so one search box covers all your accounts and reaches back years,
-        also without a connection. Narrow the results by account, attachment or date, or type
-        <code>from:</code>, <code>subject:</code> or <code>before:2024-01-31</code>.
-      </p>
-      <dl class="figures">
-        <div>
-          <dt>30 ms</dt>
-          <dd>To search 200,000 messages for a word found in a few hundred of them</dd>
-        </div>
-        <div>
-          <dt>0.6 s</dt>
-          <dd>From starting the app until the inbox is on screen</dd>
-        </div>
-        <div>
-          <dt>14 MB</dt>
-          <dd>Download size</dd>
-        </div>
-      </dl>
-      <p class="muted">
-        Measured on a laptop with the project's own benchmarks, on an encrypted mailbox. A word found in most of the
-        mailbox takes about 190 ms. See <a href="/search/">how search works</a> and the
-        <a href="/benchmarks/">full benchmarks</a>.
-      </p>
+  <section class="feature">
+    <div class="words">
+      <span class="pill">Write</span>
+      <h3>A few words become a full reply</h3>
+      <p>Type what you mean. Get a draft in your own tone, ready to send or change.</p>
     </div>
-    <Screenshot src="search.png" alt="Searching for &quot;invoice&quot; across three accounts, with filters for account, attachment and date, and results grouped by year" label="Search" width={340} frame={[680, 1240]} />
+    <figure class="frame"><img src="/screens/ai-write.jpg" width="850" height="330" loading="lazy" alt="The note &quot;looks good, no changes&quot; above the reply it became" /></figure>
   </section>
-
-  <section class="reasons">
-    <article>
-      <h2>Free</h2>
-      <p>No price, no account to create, no ads. You install it, add your mail account and read your mail.</p>
-    </article>
-    <article>
-      <h2>Open source</h2>
-      <p>
-        Licensed under Apache-2.0. Every line is public in the <a href={REPO_URL}>repository</a>, so anyone can read
-        what the app does, build it themselves or change it.
-      </p>
-    </article>
-    <article>
-      <h2>Why it exists</h2>
-      <p>
-        I wanted a good, modern email client and could not find one I was happy to use every day. So I built the
-        one I was missing, and I am sharing it.
-      </p>
-    </article>
-    <article>
-      <h2>Private</h2>
-      <p>
-        Mail is stored locally in an encrypted database. Tracking pixels and tracking codes in links are removed, remote
-        images stay blocked until you ask for them, and suspicious mail is flagged. The app makes two requests for itself, an
-        anonymous daily usage count, sent only if you choose it, and a check for a new version, which can be switched off. The
-        <a href="/privacy/">privacy page</a> lists every network request the app makes.
-      </p>
-    </article>
-  </section>
-
-  <section class="pair">
-    <div>
-      <h2>Warnings on suspicious mail</h2>
-      <p>
-        OpenWren warns you when a message fails its sender checks (SPF, DKIM, DMARC), when a company name appears on an
-        address that does not belong to it, and when a link shows one site but leads to another.
-      </p>
+  <section class="feature flip">
+    <div class="words">
+      <span class="pill">Rewrite</span>
+      <h3>Change a sentence by saying how</h3>
+      <p>Select it, type &ldquo;shorter&rdquo;, and see the new text beside the old before you keep it.</p>
     </div>
-    <Screenshot src="warning.png" alt="A message with a warning banner above it" label="Warning on a suspicious message" width={500} frame={[1200, 800]} />
+    <figure class="frame"><img src="/screens/ai-rewrite.jpg" width="850" height="330" loading="lazy" alt="A sentence struck through, its shorter version beside it, with Keep and Discard" /></figure>
   </section>
-
-  <section class="pair">
-    <div>
-      <h2>Add an account and start</h2>
-      <p>
-        Enter your address and password for an IMAP account, or your Gmail address and an app password. Passwords are
-        kept in the system keyring. The <a href="/docs/">docs</a> cover accounts, keyboard shortcuts and search.
-      </p>
+  <section class="feature">
+    <div class="words">
+      <span class="pill">Summarise</span>
+      <h3>A long conversation in one line</h3>
+      <p>One click tells you what it says and what is asked of you.</p>
     </div>
-    <Screenshot src="welcome.png" alt="The welcome screen, where you add your first account" label="Welcome screen" width={500} frame={[1200, 800]} />
+    <figure class="frame"><img src="/screens/ai-summary.jpg" width="850" height="330" loading="lazy" alt="A one-line summary above a message" /></figure>
   </section>
 
-  <section class="rust">
-    <h2>Built with Rust</h2>
-    <dl>
-      <div>
-        <dt>Rust core</dt>
-        <dd>Sync, mail parsing, search and sending are written in Rust.</dd>
-      </div>
-      <div>
-        <dt>Tauri 2</dt>
-        <dd>The window uses the system's WebKitGTK instead of shipping a browser, so the download is about 14 MB.</dd>
-      </div>
-      <div>
-        <dt>SQLite</dt>
-        <dd>Mail is stored in SQLite, encrypted with SQLCipher. Search uses the FTS5 full-text index.</dd>
-      </div>
-      <div>
-        <dt>React and TypeScript</dt>
-        <dd>The interface is written in React and TypeScript.</dd>
-      </div>
-    </dl>
+  <section class="band center">
+    <h2>Private by design</h2>
+    <ul class="promises">
+      <li><span class="icon"><Icon name="pointer" size={22} /></span>Sent only when you ask</li>
+      <li><span class="icon"><Icon name="eyeoff" size={22} /></span>Personal details masked</li>
+      <li><span class="icon"><Icon name="server" size={22} /></span>Nothing is stored</li>
+      <li><span class="icon"><Icon name="globe" size={22} /></span>Runs in the EU or the US</li>
+    </ul>
+    <p><a href="/ai/"><strong>How the AI works</strong></a></p>
   </section>
 
-  <section class="stars">
-    <h2>Star the project</h2>
-    <p class="muted">
-      A star on GitHub is the simplest way to help OpenWren get found.
-      <a href={REPO_URL}>Star it on GitHub</a>.
-    </p>
-    <a href="https://www.star-history.com/?repos=vincegher%2Fopenwren&type=date&legend=top-left">
-      <picture>
-        <source
-          media="(prefers-color-scheme: dark)"
-          srcset="https://api.star-history.com/chart?repos=vincegher/openwren&type=date&theme=dark&legend=top-left"
-        />
-        <img
-          alt="Chart of the project's GitHub stars over time"
-          src="https://api.star-history.com/chart?repos=vincegher/openwren&type=date&legend=top-left"
-          loading="lazy"
-          width="800"
-          height="533"
-        />
-      </picture>
-    </a>
+  <section class="section">
+    <h2 class="center">The mail app is free. The AI is optional.</h2>
+    <div class="grid-3">
+      <div class="plan">
+        <h3>Mail app</h3>
+        <p class="price"><strong>Free</strong></p>
+        <p class="muted small">No account, no ads, open source</p>
+      </div>
+      <div class="plan main">
+        <h3>OpenWren AI</h3>
+        <p class="price"><strong>$9</strong> a month</p>
+        <p class="muted small">3 days free. Nothing to set up</p>
+      </div>
+      <div class="plan">
+        <h3>Your own model</h3>
+        <p class="price"><strong>Free</strong></p>
+        <p class="muted small">Any OpenAI-compatible server</p>
+      </div>
+    </div>
   </section>
 
-  <section class="closing">
+  <section class="section">
+    <h2 class="center">And a mail app you will like</h2>
+    <div class="grid-4">
+      <a class="tile card" href="/search/"><strong>30 ms</strong><span>to search 200,000 messages</span></a>
+      <a class="tile card" href="/benchmarks/"><strong>0.6 s</strong><span>from start to inbox</span></a>
+      <a class="tile card" href="/security/"><strong>Encrypted</strong><span>on your own computer</span></a>
+      <a class="tile card" href="/privacy/"><strong>Trackers</strong><span>removed, phishing flagged</span></a>
+    </div>
+    <figure class="frame demo">
+      <video muted loop playsinline controls preload="none" poster="/screens/demo-poster.jpg" width="1600" height="1000" aria-label="OpenWren in use: reading mail, a warning on a forged message, a mailing with trackers removed, search, and writing a message">
+        <source src="/screens/demo.webm" type="video/webm" />
+        <source src="/screens/demo.mp4" type="video/mp4" />
+      </video>
+    </figure>
+    <p class="muted small center">The rest of the app in half a minute, recorded on sample mail.</p>
+  </section>
+
+  <section class="cta">
     <h2>Get OpenWren</h2>
-    <p class="muted">
-      For <a href="/windows/">Windows</a>, <a href="/mac/">macOS</a> and
-      <a href="/linux/">Linux</a> (Debian, Ubuntu, Fedora and an AppImage). Coming from another client? See
+    <div class="actions">
+      <a class="button" href="/download/#linux"><OsIcon os="linux" /> Linux</a>
+      <a class="button" href="/download/#windows"><OsIcon os="windows" /> Windows</a>
+      <a class="button" href="/download/#macos"><OsIcon os="macos" /> macOS</a>
+    </div>
+    <p class="muted small">
+      {STARS ? `${STARS} stars on GitHub. ` : ''}<a href={REPO_URL}>A star helps it get found.</a> Coming from another client? See
       <a href="/compare/">how OpenWren compares</a>.
     </p>
-    <div class="actions">
-      <a class="button" href="/download/#windows"><OsIcon os="windows" /> Windows</a>
-      <a class="button" href="/download/#macos"><OsIcon os="macos" /> macOS</a>
-      <a class="button" href="/download/#linux"><OsIcon os="linux" /> Linux</a>
-    </div>
   </section>
 </Base>
 
 <style>
-  .hero {
-    max-width: 760px;
+  .film {
+    margin-top: 44px;
   }
-  .platforms {
-    margin: 0 0 1rem;
-    font-weight: 600;
-  }
-  .hero-shot {
-    margin-top: 40px;
-  }
-  .hero-shot video {
-    display: block;
-    width: 100%;
-    height: auto;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--surface);
-  }
-  .hero-shot .caption {
-    margin: 8px 0 0;
-    font-size: 0.85rem;
-  }
-  .reasons {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 0 40px;
+  .demo {
     margin-top: 32px;
+    box-shadow: none;
   }
-  .reasons article {
-    padding: 24px 0;
-    border-bottom: 1px solid var(--border);
+  .small.center {
+    margin-top: 8px;
   }
-  .reasons h2,
-  .pair h2 {
-    margin-top: 0;
-    font-size: 1.2rem;
-  }
-  .pair {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 24px 40px;
-    align-items: center;
-    margin-top: 48px;
-  }
-  .pair.search {
-    grid-template-columns: minmax(280px, 1fr) minmax(220px, 340px);
-    align-items: start;
-  }
-  @media (max-width: 640px) {
-    .pair.search {
-      grid-template-columns: 1fr;
-    }
-  }
-  .rust {
-    margin-top: 56px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-  }
-  .rust dl {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 20px 32px;
-    margin: 1.25rem 0 0;
-  }
-  .rust dt {
-    font-weight: 620;
-  }
-  .rust dd {
-    margin: 4px 0 0;
-    color: var(--text-2);
-  }
-  .stars {
-    margin-top: 56px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-  }
-  .stars img {
-    display: block;
-    width: 100%;
-    max-width: 640px;
-    height: auto;
-    margin-top: 1rem;
-  }
-  .closing {
-    margin-top: 56px;
-    padding: 28px 24px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--surface);
-  }
-  .closing h2 {
-    margin-top: 0;
+  .tile.card {
+    gap: 4px;
   }
 </style>

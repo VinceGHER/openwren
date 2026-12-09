@@ -5,8 +5,13 @@
 //   pnpm dev            (in another terminal: the interface on sample mail)
 //   node scripts/whats-new-film.mjs
 //
-// Writes src/assets/whats-new-ai.webp, an animated picture: it plays in every webview
-// without a video codec, which a Linux system may not have. Needs a Chromium (see
+// Writes src/assets/whats-new-ai.webp, an animated picture of the reading pane: it plays in
+// every webview without a video codec, which a Linux system may not have.
+//
+//   node scripts/whats-new-film.mjs --site
+//
+// records the same steps with the whole window in view, for the website's home page:
+// website/public/screens/ai.mp4, ai.webm and ai-poster.jpg. Needs a Chromium (see
 // scripts/screenshots.mjs) and ffmpeg on the PATH. "?film" makes the sample backend answer
 // with text that fits the sample mail (src/backend/sample.ts).
 import { execFileSync } from "node:child_process";
@@ -17,9 +22,12 @@ import { chromium } from "playwright-core";
 
 const url = `${process.env.OPENWREN_URL ?? "http://localhost:1420"}/?film`;
 const out = new URL("../src/assets/whats-new-ai.webp", import.meta.url).pathname;
-// The reading pane fills what is left beside the two lists: 800 by 500 here, the shape of the picture in the notice.
-const size = { width: 1362, height: 500 };
-const scale = 1.5;
+const site = process.argv.includes("--site");
+const screens = new URL("../website/public/screens/", import.meta.url).pathname;
+// For the notice in the app, the reading pane fills what is left beside the two lists: 800 by 500
+// here, the shape of the picture in the notice. For the website, the whole window.
+const size = site ? { width: 1280, height: 800 } : { width: 1362, height: 500 };
+const scale = site ? 2 : 1.5;
 
 function findChrome() {
   if (process.env.CHROME) return process.env.CHROME;
@@ -104,6 +112,16 @@ await browser.close();
 // Each frame is shown until the next one was drawn. Only the reading pane is kept.
 const list = frames.map((f, i) => `file '${f.file}'\nduration ${Math.max(0.01, (frames[i + 1]?.at ?? Math.max(ended, f.at + 0.5)) - f.at).toFixed(3)}`).join("\n");
 writeFileSync(join(work, "frames.txt"), `${list}\nfile '${frames[frames.length - 1].file}'\n`);
+if (site) {
+  const input = ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(work, "frames.txt"), "-an", "-vf", "fps=30,scale=1600:-2:flags=lanczos"];
+  execFileSync("ffmpeg", [...input, "-c:v", "libx264", "-preset", "slow", "-crf", "26", "-pix_fmt", "yuv420p", "-movflags", "+faststart", join(screens, "ai.mp4")]);
+  execFileSync("ffmpeg", [...input, "-c:v", "libvpx-vp9", "-crf", "36", "-b:v", "0", "-row-mt", "1", join(screens, "ai.webm")]);
+  // The poster is the last frame: the reply written and the summary above it.
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", frames[frames.length - 1].file, "-vf", "scale=1600:-2:flags=lanczos", "-q:v", "3", join(screens, "ai-poster.jpg")]);
+  rmSync(work, { recursive: true, force: true });
+  console.log(`site film: ${(frames[frames.length - 1].at - frames[0].at).toFixed(1)} s, ${frames.length} frames`);
+  process.exit(0);
+}
 // As shares of the frame, whatever size the browser hands the frames out in.
 const crop = [`iw*${box.width / size.width}`, `ih*${box.height / size.height}`, `iw*${box.x / size.width}`, `ih*${box.y / size.height}`].join(":");
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(work, "frames.txt"), "-an", "-vf", `fps=12,crop=${crop},scale=960:-2:flags=lanczos`, "-c:v", "libwebp_anim", "-loop", "0", "-q:v", "62", "-compression_level", "6", out]);

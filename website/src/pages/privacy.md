@@ -1,30 +1,43 @@
 ---
 layout: ../layouts/Base.astro
 title: Privacy
+wide: true
 description: Every network request the OpenWren email client makes, what the daily usage request contains, and what is never collected.
 ---
 
 # Privacy
 
-OpenWren keeps your mail on your computer. This page lists every network request the app makes.
+<p class="lead">OpenWren has no server that sees your mail. This page lists every network request the app makes, and to whom.</p>
+
+<div class="grid-4">
+  <div class="card"><h3>Your mail stays with you</h3><p>Encrypted on your computer. The app talks to your mail servers.</p></div>
+  <div class="card"><h3>Two requests of its own</h3><p>A version check and an anonymous count. Each has a switch.</p></div>
+  <div class="card"><h3>AI is off by default</h3><p>When on, it sends only what you ask about, with details masked.</p></div>
+  <div class="card"><h3>Never collected</h3><p>No name, no address, no mail, no identifier.</p></div>
+</div>
 
 ## Every network request
 
-| Request | When | Goes to |
-|---|---|---|
-| Mail sync and sending (IMAP and SMTP) | Whenever the app syncs or you send mail | Your mail servers |
-| Google sign-in | Only if you choose to sign in with Google, and once more when you remove that account, to cancel its access | Google |
-| Microsoft sign-in | Only if you add an Outlook account, and about once an hour while it is in use, to renew its access | Microsoft |
-| Remote images | Only when you click "Show images" on a message | The servers the message points to |
-| Unsubscribe | Only when you confirm that you want to unsubscribe from a mailing | The mailing's sender |
-| Anonymous usage request | Once a day, only if you chose to be counted | `stats.openwren.app` |
-| Looking for a new version | A few times a day, unless you switch it off | `packages.openwren.app` |
-| Installing an update | Only when you click "Install and restart" (AppImage, Windows, macOS) | `packages.openwren.app` |
-| A summary, a draft, a rewrite or an answer from a model | Only if you entered a model server in Settings, AI, and only when you ask for one | The model server you entered, or OpenWren AI |
+| Request | When | Goes to | Control |
+|---|---|---|---|
+| Mail sync and sending (IMAP and SMTP) | Whenever the app syncs or you send mail | Your mail servers | Always |
+| Google sign-in | Only if you choose to sign in with Google, and once more when you remove that account, to cancel its access | Google | Your choice |
+| Microsoft sign-in | Only if you add an Outlook account, and about once an hour while it is in use, to renew its access | Microsoft | Your choice |
+| Remote images | Only when you click "Show images" on a message | The servers the message points to | You ask |
+| Unsubscribe | Only when you confirm that you want to unsubscribe from a mailing | The mailing's sender | You ask |
+| Anonymous usage request | Once a day, only if you chose to be counted | `stats.openwren.app` | Only if you said yes |
+| Looking for a new version | A few times a day, unless you switch it off | `packages.openwren.app` | Can be switched off |
+| Installing an update | Only when you click "Install and restart" (AppImage, Windows, macOS) | `packages.openwren.app` | You ask |
+| A summary, a draft, a rewrite or an answer from a model | Only if you entered a model server in Settings, AI, and only when you ask for one | The model server you entered, or OpenWren AI | Off until you switch it on |
 
 There are no others. Sender logos for well-known companies are bundled with the app and are not fetched online.
 
-## Google user data
+## The details
+
+The full text, section by section. Nothing is left out; it is only folded.
+
+<details class="fold" id="google-user-data" open>
+<summary><span>Google user data<small>What is accessed, how it is used, stored, shared and deleted. Limited Use.</small></span></summary>
 
 This section describes how the OpenWren app accesses, uses, stores and shares Google user data when you add a Gmail account with "Sign in with Google". OpenWren is a mail program that runs on your own computer. It is an open-source project, maintained by VinceGHER on GitHub, and its source code is public at [github.com/VinceGHER/openwren](https://github.com/VinceGHER/openwren).
 
@@ -85,7 +98,10 @@ OpenWren does not use Google user data, or data obtained through Google Workspac
 
 If the way OpenWren uses Google user data changes, this page is updated first, and the app asks for your consent again before using the data in a new way. The AI features are such a change: they stay off until you read what they send and switch them on, in Settings, AI or on the welcome screens. Last updated: 8 December 2026.
 
-## The optional AI features
+</details>
+
+<details class="fold" id="the-optional-ai-features">
+<summary><span>The optional AI features<small>What is sent, what is masked, what the service keeps.</small></span></summary>
 
 OpenWren can summarise a conversation, draft a reply or a new mail from a short note, rewrite text you select, and answer a question from your mail. These features are off. They work only after you switch them on in Settings, AI or on the welcome screens, and either enter a model server that speaks the OpenAI API, with your own key, or sign in to OpenWren AI, a paid service described at the end of this section.
 
@@ -108,15 +124,24 @@ OpenWren AI is a subscription for people who do not want to set up a model serve
 - **Deleting.** "Delete account" on `ai.openwren.app/account` ends the subscription and removes everything the service keeps about you, at once.
 - **The code is public.** The service is in the `service/` folder of OpenWren's repository, under the AGPL-3.0 licence.
 
-## Microsoft account data
+</details>
+
+<details class="fold" id="microsoft-account-data">
+<summary><span>Microsoft account data<small>For Outlook accounts.</small></span></summary>
 
 When you add an Outlook account, you sign in with Microsoft in your browser and OpenWren receives access to your Outlook mail over IMAP and SMTP. It is handled in the same way as described above for Google: the mail goes directly between Microsoft's servers and your computer, it is stored only in the encrypted database on your computer, the sign-in token is kept in your system's password store, and nothing is shared with anyone or used for advertising or for training AI models. Removing the account in OpenWren deletes its mail and token from your computer. You can withdraw access in your Microsoft account, under apps and services with access.
 
-## Looking for a new version
+</details>
+
+<details class="fold" id="looking-for-a-new-version">
+<summary><span>Looking for a new version<small>The one small file the app downloads.</small></span></summary>
 
 A few times a day the app checks whether a newer version exists. It is on by default. The check downloads one small public file that names the newest version; the request carries nothing about you or your computer, not even the version you have. You can switch it off in Settings, under Privacy. An update the app installs itself must be signed with the OpenWren update key, or it is refused.
 
-## The anonymous usage request
+</details>
+
+<details class="fold" id="the-anonymous-usage-request">
+<summary><span>The anonymous usage request<small>Exactly what it carries, and what the server keeps.</small></span></summary>
 
 Once a day the app sends one small request so the project can count how many people use it; knowing that people rely on it is what motivates the maintainer to keep the code maintained in the long term. It is sent only if you choose to: the welcome screen asks, with neither answer picked in advance. Until you say yes, nothing is sent. An installation set up before version 0.1.12 keeps the setting it had then: on, unless it was switched off. To change your answer later, open Settings → Privacy.
 
@@ -147,7 +172,10 @@ This is the whole request body:
 | `first` | First request ever from this installation |
 | `iw` | Month of installation |
 
-## Never collected
+</details>
+
+<details class="fold" id="never-collected">
+<summary><span>Never collected<small>What OpenWren has no way of knowing.</small></span></summary>
 
 OpenWren never collects:
 
@@ -158,12 +186,30 @@ OpenWren never collects:
 - contacts
 - folder names or server names
 
-## On your computer
+</details>
+
+<details class="fold" id="on-your-computer">
+<summary><span>On your computer<small>The encrypted database, the keyring, the list of AI requests.</small></span></summary>
 
 - The mail database is encrypted with SQLCipher. Its key is kept in the system keyring.
 - Passwords and sign-in tokens are kept in the system keyring.
 - Tracking pixels and tracking codes in links are removed from mail before it is shown.
 
-## This website
+</details>
+
+<details class="fold" id="this-website">
+<summary><span>This website<small>What openwren.app itself records.</small></span></summary>
 
 This site sets no cookies and uses no analytics, no third-party scripts and no third-party fonts. The stats page fetches public totals from `stats.openwren.app`. The home page shows one picture, the chart of GitHub stars, that your browser loads from `api.star-history.com`.
+
+</details>
+
+<script>
+  // A link to one section opens it.
+  const show = () => {
+    const section = document.getElementById(location.hash.slice(1));
+    if (section instanceof HTMLDetailsElement) section.open = true;
+  };
+  show();
+  addEventListener('hashchange', show);
+</script>
