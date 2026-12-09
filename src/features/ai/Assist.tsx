@@ -5,7 +5,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { useEffect, useRef, useState } from "react";
 import { backend, errorText } from "../../backend";
-import { answerHtml, quotedTail } from "../../lib/ai";
+import { FORWARD_MARK, answerHtml, quotedTail } from "../../lib/ai";
 import { useStore } from "../../store";
 import type { AiRequestInput } from "../../types";
 import { SentChip } from "./SentChip";
@@ -200,11 +200,16 @@ export function Assist({ editor, writing, setWriting, request, placeholder, onSu
       const original = editor.state.doc.textBetween(from, to, "\n\n");
       if (!original.trim()) return;
       // The model gets the whole mail, so it knows what the selected words belong to. A quoted
-      // message under it is left out here: the conversation goes along by its own rules.
+      // message under it is left out here: the conversation goes along by its own rules. So is a
+      // forwarded message, which no rule has checked: its text is never sent to be rewritten.
       let end = editor.state.doc.content.size;
+      let forwarded = end;
       editor.state.doc.forEach((node, offset) => {
         if (node.type.name === "blockquote") end = Math.min(end, offset);
+        if (node.type.name === "paragraph" && node.textContent.startsWith(FORWARD_MARK)) forwarded = Math.min(forwarded, offset);
       });
+      if (to > forwarded) return showToast("The forwarded message is not sent to the AI. Select your own text to rewrite it.");
+      end = Math.min(end, forwarded);
       const context = editor.state.doc.textBetween(0, Math.max(end, to), "\n\n");
       const result = await runAi({ kind: "rewrite", text: original, instruction: how.trim(), context, ...answering });
       if (!result) return;
