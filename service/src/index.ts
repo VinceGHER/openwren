@@ -165,6 +165,9 @@ async function signedIn(request: Request, env: Env, now: Date): Promise<User | n
 
 // ---------- codes ----------
 
+/** The key of an address's waiting code: an HMAC of the address, so the table does not list who asked. */
+const codeRow = async (env: Env, email: string) => hex(await hmac(env.SECRET, `code-row:${email}`));
+
 /**
  * Checks a guess against the waiting code. A right code is used up.
  *
@@ -174,17 +177,18 @@ async function signedIn(request: Request, env: Env, now: Date): Promise<User | n
  */
 async function codeIsRight(env: Env, email: string, guess: unknown, now: Date): Promise<boolean> {
   const at = seconds(now);
-  const claimed = (await rows<Waiting>(env, "UPDATE codes SET tries = tries + 1 WHERE email = ? AND expires > ? AND tries < ? RETURNING hash, expires, tries", email, at, MAX_TRIES))[0];
+  const who = await codeRow(env, email);
+  const claimed = (await rows<Waiting>(env, "UPDATE codes SET tries = tries + 1 WHERE who = ? AND expires > ? AND tries < ? RETURNING hash, expires, tries", who, at, MAX_TRIES))[0];
   if (!claimed) {
     // Expired or out of tries (or none waiting): drop what is left.
-    await run(env, "DELETE FROM codes WHERE email = ? AND (expires <= ? OR tries >= ?)", email, at, MAX_TRIES);
+    await run(env, "DELETE FROM codes WHERE who = ? AND (expires <= ? OR tries >= ?)", who, at, MAX_TRIES);
     return false;
   }
   if (await matches(env.SECRET, email, guess, claimed.hash)) {
     // Only one request can use up a right code, even when two send it at once.
-    return (await run(env, "DELETE FROM codes WHERE email = ? AND hash = ?", email, claimed.hash)) === 1;
+    return (await run(env, "DELETE FROM codes WHERE who = ? AND hash = ?", who, claimed.hash)) === 1;
   }
-  if (claimed.tries >= MAX_TRIES) await run(env, "DELETE FROM codes WHERE email = ? AND hash = ?", email, claimed.hash);
+  if (claimed.tries >= MAX_TRIES) await run(env, "DELETE FROM codes WHERE who = ? AND hash = ?", who, claimed.hash);
   return false;
 }
 
@@ -202,7 +206,8 @@ async function sendCode(request: Request, env: Env, world: World): Promise<Respo
   const sent = { sent: true };
   const now = seconds(world.now);
   await run(env, "DELETE FROM codes WHERE expires <= ?", now);
-  const waiting = (await rows<Waiting>(env, "SELECT hash, expires, tries FROM codes WHERE email = ?", email))[0];
+  const row = await codeRow(env, email);
+  const waiting = (await rows<Waiting>(env, "SELECT hash, expires, tries FROM codes WHERE who = ?", row))[0];
   if (waiting && waiting.expires - CODE_SECONDS + RESEND_SECONDS > now) return json(200, sent);
   // On a developer's own computer there is no mail sender: DEV_CODE is the code, and nothing is mailed.
   const local = onThisComputer(env) && /^\d{6}$/.test(env.DEV_CODE ?? "") ? env.DEV_CODE! : null;
@@ -217,14 +222,14 @@ async function sendCode(request: Request, env: Env, world: World): Promise<Respo
   const code = local ?? newCode();
   await run(
     env,
-    "INSERT INTO codes (email, hash, expires, tries) VALUES (?, ?, ?, 0) ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0",
-    email,
+    "INSERT INTO codes (who, hash, expires, tries) VALUES (?, ?, ?, 0) ON CONFLICT (who) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0",
+    row,
     await codeHash(env.SECRET, email, code),
     now + CODE_SECONDS,
   );
   if (local !== null) return json(200, sent);
   if (!(await mailCode(env.EMAIL, env.MAIL_FROM, email, code))) {
-    await run(env, "DELETE FROM codes WHERE email = ?", email);
+    await run(env, "DELETE FROM codes WHERE who = ?", row);
     return sorry(502, "The code could not be mailed. Try again in a minute.");
   }
   await run(env, "INSERT INTO mailed (day, who, count) VALUES (?, ?, 1) ON CONFLICT (day, who) DO UPDATE SET count = count + 1", today, who);
@@ -381,7 +386,7 @@ async function deleteAccount(request: Request, env: Env, world: World): Promise<
   if (state === "failed") return failed;
   if (state !== "none") for (const subscription of state.subscriptions) if (!(await endSubscription(polar, subscription))) return failed;
   await run(env, "DELETE FROM usage WHERE user_id = ?", user.id);
-  await run(env, "DELETE FROM codes WHERE email = ?", user.email);
+  await run(env, "DELETE FROM codes WHERE who = ?", await codeRow(env, user.email));
   await run(env, "DELETE FROM users WHERE id = ?", user.id);
   return json(200, { deleted: true });
 }

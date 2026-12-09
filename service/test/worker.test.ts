@@ -99,7 +99,7 @@ async function outside(url: string, init?: RequestInit): Promise<Response> {
 
 beforeEach(() => {
   db = new DatabaseSync(":memory:");
-  for (const file of ["0001_accounts.sql", "0002_trial_end.sql", "0003_app_only.sql", "0004_plans.sql"]) db.exec(readFileSync(join(import.meta.dirname, "../migrations", file), "utf8"));
+  for (const file of ["0001_accounts.sql", "0002_trial_end.sql", "0003_app_only.sql", "0004_plans.sql", "0005_codes_by_hmac.sql"]) db.exec(readFileSync(join(import.meta.dirname, "../migrations", file), "utf8"));
   limited = new Set();
   const limiter = { limit: async ({ key }: { key: string }) => ({ success: !limited.has(key) }) };
   env = {
@@ -159,7 +159,7 @@ const as = (token: string) => ({ Authorization: `Bearer ${token}` });
 const users = () => db.prepare("SELECT * FROM users ORDER BY email").all() as Record<string, unknown>[];
 const usage = () => db.prepare("SELECT day, tokens FROM usage ORDER BY day").all() as Record<string, unknown>[];
 const mailed = () => db.prepare("SELECT day, who, count FROM mailed").all() as Record<string, unknown>[];
-const codes = () => db.prepare("SELECT email, tries FROM codes").all() as Record<string, unknown>[];
+const codes = () => db.prepare("SELECT who, tries FROM codes").all() as Record<string, unknown>[];
 
 /** Polar tells the service that a customer changed, signed the way Polar signs. */
 async function polarSays(id: string, options: { secret?: string; at?: number } = {}) {
@@ -439,6 +439,14 @@ describe("signing in with a code", () => {
     const wrong = code === "000000" ? "111111" : "000000";
     for (let i = 0; i < 5; i++) expect((await app("/api/token", { email: "ada@example.org", code: wrong })).status).toBe(403);
     expect((await app("/api/token", { email: "ada@example.org", code })).status).toBe(403);
+  });
+
+  it("keeps a waiting code without the address in readable form", async () => {
+    await codeFor("ada@example.org");
+    const rows = db.prepare("SELECT * FROM codes").all() as Record<string, unknown>[];
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toContain("ada");
+    expect(rows[0].who).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("counts guesses sent at the same moment, so they cannot get past the five-guess limit", async () => {

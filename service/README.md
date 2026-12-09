@@ -18,7 +18,7 @@ Four tables, in `migrations/`:
 | Table   | Holds |
 |---------|-------|
 | `users` | An id, the email address, whether a subscription is running, and a number that "Sign out everywhere" raises |
-| `codes` | One waiting sign-in code per address, as an HMAC, for 10 minutes at most |
+| `codes` | One waiting sign-in code per address, for 10 minutes at most: the code as an HMAC, under an HMAC of the address. An address that never becomes an account is stored nowhere readable |
 | `mailed` | How many code mails went to an address today, under an HMAC of the address; deleted the next day |
 | `usage` | Tokens used per account per day: one number a day, kept until the account is deleted |
 
