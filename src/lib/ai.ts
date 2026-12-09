@@ -47,13 +47,18 @@ export function neverSendEntry(typed: string): NeverSend | null {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain) ? { kind: "domain", value: domain } : null;
 }
 
+/** The line that starts a forwarded message in the editor. What follows it is the original, not the user's text. */
+export const FORWARD_MARK = "---------- Forwarded message ----------";
+
 /**
- * The quoted message at the end of a reply's text, with the line that says who wrote it:
- * what a draft written by a model must leave in place. Empty when the text quotes nothing.
+ * The quoted or forwarded message at the end of a mail's text, with the line that introduces it:
+ * what a draft written by a model must leave in place, and what the signature goes above.
+ * Empty when the text quotes nothing.
  */
 export function quotedTail(html: string): string {
+  const forward = html.indexOf(`<p>${FORWARD_MARK}`);
   const quote = html.indexOf("<blockquote");
-  if (quote < 0) return "";
+  if (quote < 0 || (forward >= 0 && forward < quote)) return forward >= 0 ? html.slice(forward) : "";
   const before = html.slice(0, quote);
   const intro = before.lastIndexOf("<p>");
   return html.slice(intro >= 0 && /wrote:<\/p>$/.test(before) ? intro : quote);

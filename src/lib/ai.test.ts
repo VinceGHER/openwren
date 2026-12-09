@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trialDaysLeft, usagePercent, aiOn, answerHtml, neverSendEntry, neverSendList, quotedTail } from "./ai";
+import { trialDaysLeft, usagePercent, aiOn, answerHtml, neverSendEntry, neverSendList, quotedTail, FORWARD_MARK } from "./ai";
 
 describe("aiOn", () => {
   it("is off until it is switched on and a server and a model are entered", () => {
@@ -71,6 +71,11 @@ describe("quotedTail", () => {
   it("is the quote alone without such a line, and nothing without a quote", () => {
     expect(quotedTail("<p>See below.</p><blockquote><p>Old text</p></blockquote>")).toBe("<blockquote><p>Old text</p></blockquote>");
     expect(quotedTail("<p>Hello</p>")).toBe("");
+  });
+  it("is a forwarded message from its first line, even when it quotes something itself", () => {
+    const forwarded = `<p>${FORWARD_MARK}<br>From: Mona</p><p>Hi team,</p><blockquote><p>Older</p></blockquote>`;
+    expect(quotedTail(`<p>FYI, see below.</p>${forwarded}`)).toBe(forwarded);
+    expect(quotedTail(`<p></p>${forwarded}`)).toBe(forwarded);
   });
 });
 

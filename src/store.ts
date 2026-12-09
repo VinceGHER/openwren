@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { backend, errorText } from "./backend";
 import type { UpdateAvailable } from "./backend";
-import { tookText } from "./lib/ai";
+import { FORWARD_MARK, quotedTail, tookText } from "./lib/ai";
 import { longTime, useTwelveHourClock } from "./lib/dates";
 import { parseMailto } from "./lib/mailto";
 import { SIGNATURE_CID, hasPicture, signatureHtml } from "./lib/signature";
@@ -280,7 +280,7 @@ function quotedText(m: MessageDetail): string {
  */
 function forwardedText(m: MessageDetail): string {
   const from = m.fromName && m.fromName !== m.fromAddress ? `${escapeHtml(m.fromName)} &lt;${escapeHtml(m.fromAddress)}&gt;` : escapeHtml(m.fromAddress);
-  return `<p>---------- Forwarded message ----------<br>From: ${from}<br>Date: ${fullDate(m)}<br>Subject: ${escapeHtml(m.subject)}<br>To: ${escapeHtml(m.to)}</p>${textParagraphs(m)}`;
+  return `<p>${FORWARD_MARK}<br>From: ${from}<br>Date: ${fullDate(m)}<br>Subject: ${escapeHtml(m.subject)}<br>To: ${escapeHtml(m.to)}</p>${textParagraphs(m)}`;
 }
 
 const prefixed = (prefix: string, subject: string) => (new RegExp(`^${prefix}:`, "i").test(subject) ? subject : `${prefix}: ${subject}`);
@@ -806,7 +806,10 @@ export const useStore = create<State>((set, get) => {
       // A signature picture travels inside the message, so it shows without "load images".
       const picture = signature && hasPicture(signature);
       const signed = signature && signatureHtml(signature, picture ? `cid:${SIGNATURE_CID}` : undefined);
-      const html = [draft.html, signed && `<br><div>${signed}</div>`, draft.quote && `<br>${draft.quote}`].filter(Boolean).join("");
+      // The signature closes the user's own text: above a quoted or forwarded message, not under it.
+      const tail = quotedTail(draft.html);
+      const own = draft.html.slice(0, draft.html.length - tail.length);
+      const html = [own, signed && `<br><div>${signed}</div>`, tail, draft.quote && `<br>${draft.quote}`].filter(Boolean).join("");
       const id = await backend.sendMessage({
         accountId: draft.accountId,
         to: draft.to,
