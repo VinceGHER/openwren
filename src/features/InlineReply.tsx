@@ -244,7 +244,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
           ))}
         </div>
       )}
-      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} focusNote={noteAsked || open === "asked"} onActive={(active) => (assistActive.current = active)} />}
+      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} answering={{ messageId: m.id, warned }} focusNote={noteAsked || open === "asked"} onActive={(active) => (assistActive.current = active)} />}
       <RichText
         className="max-h-[40vh] min-h-28"
         onEditor={(created) => {
@@ -276,15 +276,6 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
                 }}
               />
             )}
-            <AttachButton onClick={() => void attach()} />
-            <SignatureSelect
-              signatures={signatures}
-              value={signatureId}
-              onChange={(id) => {
-                setSignatureId(id);
-                touch();
-              }}
-            />
           </>
         }
       />
@@ -297,6 +288,17 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
       <div className="mt-2 flex items-center gap-1">
         {/* Only a reply saved by an earlier version keeps its quote apart from the text. */}
         {start.quote && <span className="text-xs text-ink3">The original message is included below your text.</span>}
+        {/* Attaching and the signature sit here, beside Send: the row above is narrow, and with them it broke into two lines. */}
+        <AttachButton compact onClick={() => void attach()} />
+        <SignatureSelect
+          compact
+          signatures={signatures}
+          value={signatureId}
+          onChange={(id) => {
+            setSignatureId(id);
+            touch();
+          }}
+        />
         <IconButton label="Discard reply" className="ml-auto" onClick={() => void discard()}>
           <IconTrash size={18} />
         </IconButton>

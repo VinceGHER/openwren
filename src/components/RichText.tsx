@@ -89,7 +89,8 @@ export function RichText({ initial, onChange, label, autoFocus, className = "", 
     <div className={`flex min-h-0 flex-col ${className}`}>
       {/* The text comes first in the page so Tab from the field above goes straight into it,
           as in other mail apps; the toolbar is drawn above it and is the next Tab stop after it. */}
-      <EditorContent editor={editor} className="rich min-h-0 flex-1 overflow-y-auto leading-relaxed" />
+      {/* Scrolling to the end of the text stops there: it does not go on to scroll the message behind the box. */}
+      <EditorContent editor={editor} className="rich min-h-0 flex-1 overflow-y-auto overscroll-contain leading-relaxed" />
       <div className="order-first mb-2 flex flex-none flex-wrap items-center gap-1 rounded-[10px] bg-canvas px-2 py-1" role="toolbar" aria-label="Formatting">
         <Tool label="Bold" active={active.bold} onClick={() => chain().toggleBold().run()}>
           <IconBold size={17} />
@@ -109,7 +110,7 @@ export function RichText({ initial, onChange, label, autoFocus, className = "", 
         <Tool label="Link" active={active.link} onClick={link}>
           <IconLink size={17} />
         </Tool>
-        {toolbarEnd && <div className="ml-auto flex items-center gap-2">{toolbarEnd}</div>}
+        {toolbarEnd && <div className="ml-auto flex min-w-0 items-center gap-1">{toolbarEnd}</div>}
       </div>
     </div>
   );

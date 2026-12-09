@@ -1,5 +1,5 @@
 import { IconX } from "@tabler/icons-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, IconButton } from "../../components/ui";
 import { longTime } from "../../lib/dates";
 import { useStore } from "../../store";
@@ -34,6 +34,10 @@ export function SendPreview() {
   const preview = useStore((s) => s.sendPreview);
   const sent = useStore((s) => s.sentShown);
   const closeSent = useStore((s) => s.closeSent);
+  const setSetting = useStore((s) => s.setSetting);
+  /** Ticked: sending this text also switches the check off for next time. Settings, AI switches it on again. */
+  const [stop, setStop] = useState(false);
+  useEffect(() => setStop(false), [preview]);
   // The text is edited in place and read when it is sent, so typing redraws nothing.
   const edited = useRef<HTMLPreElement>(null);
   const close = () => (preview ? preview.answer(null) : closeSent());
@@ -55,9 +59,7 @@ export function SendPreview() {
               {preview ? `This text will be sent to ${host}` : `This text was sent to ${host}`}
             </h2>
             <p className="mt-0.5 text-[13px] text-ink2">
-              {preview
-                ? "Nothing has been sent yet. You can change the text or delete parts of it."
-                : `For ${KINDS[sent!.request.kind] ?? "a request"}, ${longTime(new Date(sent!.request.at * 1000), new Date()).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase())}.`}
+              {preview ? "You can change the text or delete parts of it." : `For ${KINDS[sent!.request.kind] ?? "a request"}, ${longTime(new Date(sent!.request.at * 1000), new Date()).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase())}.`}
             </p>
           </div>
           {!preview && (
@@ -87,12 +89,25 @@ export function SendPreview() {
             <Masked text={sent!.text} />
           </pre>
         )}
+        {preview && (
+          <label className="mx-6 mt-3 flex flex-none cursor-pointer items-center gap-2 text-[13px] text-ink2">
+            <input type="checkbox" className="size-4 accent-brand" checked={stop} onChange={(e) => setStop(e.target.checked)} />
+            From now on, send without showing me the text first
+          </label>
+        )}
         <div className="flex flex-none items-center gap-2 px-6 py-4">
-          <span className="min-w-0 flex-1 text-[13px] text-ink2">Highlighted words stand in for details that stay on this computer.{preview ? " Point at one to see what it stands for." : ""}</span>
+          <span className="min-w-0 flex-1 text-[13px] text-ink2">Highlighted words stand in for details that stay on this computer.{preview ? " Point at one to see what it stands for." : " The app's fixed instruction to the model, which holds none of your mail, is not shown."}</span>
           {preview && (
             <>
               <Button onClick={() => preview.answer(null)}>Cancel</Button>
-              <Button variant="primary" autoFocus onClick={() => preview.answer(edited.current?.innerText ?? preview.text)}>
+              <Button
+                variant="primary"
+                autoFocus
+                onClick={() => {
+                  if (stop) void setSetting("ai_preview", "off");
+                  preview.answer(edited.current?.innerText ?? preview.text);
+                }}
+              >
                 Send this text
               </Button>
             </>

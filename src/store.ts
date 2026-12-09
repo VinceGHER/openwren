@@ -1,13 +1,15 @@
 import { create } from "zustand";
 import { backend, errorText } from "./backend";
 import type { UpdateAvailable } from "./backend";
+import { tookText } from "./lib/ai";
 import { longTime, useTwelveHourClock } from "./lib/dates";
 import { parseMailto } from "./lib/mailto";
 import { SIGNATURE_CID, hasPicture, signatureHtml } from "./lib/signature";
-import { whatsNew } from "./lib/whatsNew";
+import { HIGHLIGHTS } from "./lib/highlights";
+import { highlightFor, whatsNew } from "./lib/whatsNew";
 import type { WhatsNew } from "./lib/whatsNew";
 import type {
-  AiAnswer, AiHandover,
+  AiAnswer,
   AiPreview,
   AiRequestInput,
   AiSent,
@@ -90,6 +92,8 @@ interface State {
   editingAccount: Account | null;
   /** True while the first-run welcome screens are showing. */
   welcome: boolean;
+  /** The step the welcome screens open on, when it is not the first. */
+  welcomeAt: "ai" | null;
   /** The message whose source (headers and raw text) is being inspected, if any. */
   sourceOf: number | null;
   settingsPage: SettingsPage;
@@ -110,9 +114,6 @@ interface State {
   sentShown: AiSent | null;
   /** A question asked of the mailbox, with its answer once that has arrived. The list shows its sources. */
   answer: { question: string; busy: boolean; result: AiAnswer | null } | null;
-  /** A sign-in to OpenWren AI handed over by its welcome page, waiting for the user to agree in Settings. */
-  aiHandover: AiHandover | null;
-  setAiHandover: (handover: AiHandover | null) => void;
   /** User preferences, as stored (all strings). */
   settings: Record<string, string>;
 
@@ -178,7 +179,8 @@ interface State {
   /** Ask one account to try again now, after a failed sync. */
   retryAccount: (id: number) => Promise<void>;
   showSource: (id: number | null) => void;
-  setWelcome: (on: boolean) => void;
+  /** Shows or leaves the welcome screens. With "ai" they open on the step that offers OpenWren AI. */
+  setWelcome: (on: boolean, at?: "ai") => void;
   showToast: (text: string, action?: Toast["action"], sendsAt?: number) => void;
   dismissToast: () => void;
   dismissWhatsNew: () => void;
@@ -412,6 +414,7 @@ export const useStore = create<State>((set, get) => {
     editingAccount: null,
     sourceOf: null,
     welcome: false,
+    welcomeAt: null,
     settingsPage: "accounts",
     progress: {},
     toast: null,
@@ -424,8 +427,6 @@ export const useStore = create<State>((set, get) => {
     sendPreview: null,
     sentShown: null,
     answer: null,
-    aiHandover: null,
-    setAiHandover: (aiHandover) => set({ aiHandover }),
 
     init: async () => {
       if (started) return; // React's strict mode runs effects twice in development
@@ -438,35 +439,24 @@ export const useStore = create<State>((set, get) => {
       backend.onProgress((p) => set((s) => ({ progress: { ...s.progress, [p.accountId]: p } })));
       backend.onUpdate((update) => set({ update }));
       void backend.updateStatus().then((update) => set({ update })).catch(() => {});
-      // A link from OpenWren AI's welcome page opened the app: show Settings, AI, where the user is asked.
-      const pickUpHandover = () =>
-        void backend
-          .aiTakeHandover()
-          .then((handover) => {
-            if (!handover) return;
-            set({ aiHandover: handover });
-            get().setDialog("settings", "ai");
-          })
-          .catch(() => {});
-      backend.onAiHandover(pickUpHandover);
-      pickUpHandover();
       backend.onSendFailed((f) => get().showToast(`"${f.subject || "(no subject)"}" could not be sent and will be retried. ${f.error}`));
       backend.onSentCopyFailed((f) => get().showToast(`"${f.subject || "(no subject)"}" was sent, but no copy could be saved in Sent. ${f.error}`));
       const info = backend.appInfo().catch((e) => (console.error("app_info failed", e), null));
       void info.then((i) => i && set({ systemFont: { family: i.systemFont, light: i.systemFontLight } }));
       await Promise.all([get().refresh(), get().loadPreferences()]);
       // A first start (no account yet, welcome never finished) opens on the welcome screens.
-      const firstStart = get().accounts.length === 0 && get().settings.onboarded !== "yes";
+      // In the browser preview, "?welcome" shows the welcome screens although the sample has accounts.
+      const firstStart = (get().accounts.length === 0 && get().settings.onboarded !== "yes") || (!backend.real && location.search.includes("welcome"));
       set({ ready: true, welcome: firstStart });
       // An installation with accounts never sees the welcome screen. Record it as done:
       // the usage count waits for that.
       if (!firstStart && get().settings.onboarded !== "yes") void get().setSetting("onboarded", "yes");
       // After an update, say what is new. The preview has no version: add ?whatsnew to see it.
-      const version = (await info)?.version ?? (!backend.real && location.search.includes("whatsnew") ? "0.1.4" : null);
+      const version = (await info)?.version ?? (!backend.real && location.search.includes("whatsnew") ? "0.2.0" : null);
       if (version) {
         const seen = backend.real ? (get().settings.seen_version ?? null) : "0.1.3";
         const news = whatsNew(version, seen, firstStart);
-        if (news) set({ whatsNew: news });
+        if (news) set({ whatsNew: { ...news, highlight: highlightFor(version, seen, HIGHLIGHTS) } });
         else if (seen !== version) void get().setSetting("seen_version", version);
       }
       // Two frames later the first list is on screen; the engine may be timing that.
@@ -490,7 +480,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     loadPreferences: async () => {
-      const keys = ["theme", "density", "body_days", "notifications", "undo_seconds", "google_client_id", "google_client_secret", "microsoft_client_id", "block_trackers", "phishing_warnings", "brand_logos", "close_to_tray", "start_at_login", "focused_inbox", "image_senders", "blocked_senders", "font", "text_size", "time_format", "onboarded", "usage_stats", "update_check", "thread_collapsed", "seen_version", "ai_consent", "ai_provider", "ai_region", "ai_account", "ai_server", "ai_model", "ai_summaries", "ai_write", "ai_write_open", "ai_ask", "ai_preview", "ai_never_send"];
+      const keys = ["theme", "density", "body_days", "notifications", "undo_seconds", "google_client_id", "google_client_secret", "microsoft_client_id", "block_trackers", "phishing_warnings", "brand_logos", "close_to_tray", "start_at_login", "focused_inbox", "image_senders", "blocked_senders", "font", "text_size", "time_format", "onboarded", "usage_stats", "update_check", "thread_collapsed", "seen_version", "ai_consent", "ai_provider", "ai_region", "ai_account", "ai_trial_notice", "ai_memory", "ai_server", "ai_model", "ai_summaries", "ai_write", "ai_write_open", "ai_ask", "ai_preview", "ai_timing", "ai_thinking", "ai_never_send"];
       const [signatures, signatureDefaults, values] = await Promise.all([
         backend.listSignatures(),
         backend.signatureDefaults(),
@@ -844,7 +834,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     showSource: (sourceOf) => set({ sourceOf }),
-    setWelcome: (welcome) => set({ welcome, dialog: null }),
+    setWelcome: (welcome, at) => set({ welcome, welcomeAt: at ?? null, dialog: null }),
 
     setDialog: (dialog, page) => set((s) => ({ dialog, settingsPage: page ?? s.settingsPage })),
 
@@ -874,18 +864,25 @@ export const useStore = create<State>((set, get) => {
     },
 
     runAi: async (request) => {
-      if (get().settings.ai_preview !== "off") {
-        const preview = await backend.aiPreview(request);
-        // A held-back request has nothing to show; the engine lists it and says why.
-        if (!preview.held) {
-          // The text as it is sent: possibly changed in the preview, or null when cancelled.
-          const text = await new Promise<string | null>((answer) => set({ sendPreview: { ...preview, answer } }));
-          set({ sendPreview: null });
-          if (text === null) return null;
-          return backend.aiRun(request, text === preview.text ? undefined : text);
+      /** Sends the request, after showing its text first when the user wants that. */
+      const send = async () => {
+        if (get().settings.ai_preview !== "off") {
+          const preview = await backend.aiPreview(request);
+          // A held-back request has nothing to show; the engine lists it and says why.
+          if (!preview.held) {
+            // The text as it is sent: possibly changed in the preview, or null when cancelled.
+            const text = await new Promise<string | null>((answer) => set({ sendPreview: { ...preview, answer } }));
+            set({ sendPreview: null });
+            if (text === null) return null;
+            return backend.aiRun(request, text === preview.text ? undefined : text);
+          }
         }
-      }
-      return backend.aiRun(request);
+        return backend.aiRun(request);
+      };
+      const answer = await send();
+      // For comparing models: how long this answer took, said as soon as it is here.
+      if (answer?.tookMs != null && get().settings.ai_timing === "on") get().showToast(`The model answered in ${tookText(answer.tookMs)}.`);
+      return answer;
     },
 
     showSent: async (requestId) => {

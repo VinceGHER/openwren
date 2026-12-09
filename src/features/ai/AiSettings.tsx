@@ -1,11 +1,13 @@
-import { IconArrowLeft, IconCheck, IconExternalLink, IconMail, IconPlus, IconX } from "@tabler/icons-react";
+import { IconArrowLeft, IconCheck, IconDots, IconExternalLink, IconPlus, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { backend, errorText } from "../../backend";
-import { Button, Chip, IconButton, fieldBox, fieldCaption } from "../../components/ui";
-import { OPENWREN_AI, neverSendEntry, neverSendList, trialDaysLeft, usagePercent } from "../../lib/ai";
+import { Button, Chip, IconButton, Menu, fieldBox, fieldCaption } from "../../components/ui";
+import { neverSendEntry, neverSendList, tookText, trialDaysLeft, usagePercent } from "../../lib/ai";
 import { shortTime } from "../../lib/dates";
 import { useStore } from "../../store";
-import type { AiAccount, AiRequests, AiStatus, Contact, ContactNotes, NeverSend } from "../../types";
+import { PLAN_NAMES, PeriodSwitch, PlanCards, planPrice } from "./plans";
+import { useOpenWrenAi, type OpenWrenAiFlow } from "./useOpenWrenAi";
+import type { AiRequests, AiStatus, Contact, ContactNotes, NeverSend } from "../../types";
 
 const note = "mb-4 -mt-2 text-[13px] text-ink2";
 const heading = "mb-1 font-semibold";
@@ -27,8 +29,8 @@ function OnOff({ label, on, onChange }: { label: string; on: boolean; onChange: 
   );
 }
 
-/** A choice between two things, drawn as one control with the chosen half raised. */
-function Switch<T extends string>({ label, value, options, onChange, small }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void; small?: boolean }) {
+/** A choice between two things, drawn as one control with the chosen half raised. An empty value means nothing is chosen yet. */
+export function Switch<T extends string>({ label, value, options, onChange, small }: { label: string; value: T | ""; options: [T, string][]; onChange: (value: T) => void; small?: boolean }) {
   return (
     <div role="radiogroup" aria-label={label} className={`grid gap-1 rounded-xl bg-canvas p-1 ${small ? "flex-none grid-flow-col" : "grid-cols-2"}`}>
       {options.map(([option, name]) => (
@@ -118,261 +120,321 @@ function Usage({ label, used, limit, of }: { label: string; used: number; limit:
   );
 }
 
-/** OpenWren AI, the paid service: start a trial, sign in with a mailed code, then the account. */
-function OpenWrenAi() {
+const mainButton = "inline-flex h-11 flex-none items-center gap-2 rounded-xl bg-brand px-5 font-semibold text-white hover:opacity-90 disabled:opacity-60";
+const quietButton = "inline-flex h-11 flex-none items-center gap-2 rounded-xl border border-edge bg-card px-4 text-ink hover:bg-hover disabled:opacity-60";
+
+/** The address to start or sign in with: one of the mail accounts here, or another one typed in. */
+export function AiAddress({ value, onChange }: { value: string; onChange: (address: string) => void }) {
+  const accounts = useStore((s) => s.accounts);
+  const [typing, setTyping] = useState(accounts.length === 0);
+  const box = "h-11 min-w-0 flex-1 rounded-xl border border-edge bg-card px-2.5 text-ink outline-none focus:border-line";
+  if (typing) {
+    return (
+      <input
+        className={box}
+        type="email"
+        aria-label="Your email address"
+        placeholder="you@example.org"
+        value={value}
+        autoComplete="email"
+        spellCheck={false}
+        autoFocus={accounts.length > 0}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => e.stopPropagation()}
+      />
+    );
+  }
+  return (
+    <select
+      className={box}
+      aria-label="The mail address to use"
+      value={value}
+      onChange={(e) => {
+        if (e.target.value) return onChange(e.target.value);
+        setTyping(true);
+        onChange("");
+      }}
+    >
+      {accounts.map((a) => (
+        <option key={a.id} value={a.address}>
+          {a.address}
+        </option>
+      ))}
+      <option value="">Another address…</option>
+    </select>
+  );
+}
+
+/** Says where the code is and who enters it: OpenWren itself when the address is an account here, the user otherwise. */
+export function AiCodeHint({ ai }: { ai: OpenWrenAiFlow }) {
+  const address = <span className="selectable font-semibold text-ink">{ai.email}</span>;
+  return ai.readsInbox ? (
+    <>OpenWren is watching the inbox of {address} and enters the code by itself as soon as the mail arrives. If you can already see the mail, you can type its code here.</>
+  ) : (
+    <>The code went to {address}. That address is not an account in OpenWren, so open its inbox and type the code here.</>
+  );
+}
+
+/** Typing the mailed code by hand: for an address that is not an account here, or a mail that is slow. */
+export function AiCode({ ai }: { ai: OpenWrenAiFlow }) {
+  const [code, setCode] = useState("");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void ai.signIn(code);
+      }}
+    >
+      <CodeBoxes
+        value={code}
+        onChange={(typed) => {
+          setCode(typed);
+          // The sixth digit continues; no need to reach for the button.
+          if (typed.length === 6 && !ai.busy) void ai.signIn(typed);
+        }}
+      />
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button type="submit" className={mainButton} disabled={ai.busy || code.length !== 6}>
+          {ai.busy ? "Checking…" : "Continue"}
+        </button>
+        {ai.wait > 0 ? (
+          <span className="text-[13px] text-ink2">No mail? Send again in 0:{String(ai.wait).padStart(2, "0")}</span>
+        ) : (
+          <button type="button" className="text-[13px] text-ink2 underline hover:text-ink" disabled={ai.busy} onClick={() => void ai.sendAgain()}>
+            Send the code again
+          </button>
+        )}
+        <Outcome result={ai.result} />
+      </div>
+    </form>
+  );
+}
+
+/** OpenWren AI, the paid service, in Settings: start the trial, sign in, pay on Polar's page, then the account. */
+export function OpenWrenAi() {
   const settings = useStore((s) => s.settings);
   const setSetting = useStore((s) => s.setSetting);
-  const handover = useStore((s) => s.aiHandover);
-  const setHandover = useStore((s) => s.setAiHandover);
-  const [account, setAccount] = useState<AiAccount | null>(null);
-  /** Where a signed-out user is: reading the offer, typing the address, or typing the code. */
-  const [step, setStep] = useState<"offer" | "email" | "code">("offer");
-  const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
-  /** The code found in a mail that reached an inbox here. */
-  const [found, setFound] = useState<string | null>(null);
-  /** Seconds until another code may be asked for. */
-  const [wait, setWait] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const signedIn = !!settings.ai_account;
-
-  useEffect(() => {
-    if (!signedIn) return setAccount(null);
-    void backend
-      .aiAccount()
-      .then((found) => {
-        setAccount(found);
-        // The service no longer accepts the sign-in, for instance after "Sign out everywhere" on its account page.
-        if (!found) void setSetting("ai_account", "");
-      })
-      .catch((e) => setResult({ ok: false, text: errorText(e) }));
-  }, [signedIn]);
-
-  // While the code is awaited, look for its mail in the inboxes here, and count down to "send again".
-  useEffect(() => {
-    if (step !== "code" || signedIn) return;
-    const timer = setInterval(() => {
-      setWait((left) => Math.max(0, left - 1));
-      void backend
-        .aiCodeFromInbox()
-        .then(setFound)
-        .catch(() => {});
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [step, signedIn]);
-
-  async function during(work: () => Promise<void>) {
-    setBusy(true);
-    setResult(null);
-    try {
-      await work();
-    } catch (e) {
-      setResult({ ok: false, text: errorText(e) });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const sendCode = () =>
-    during(async () => {
-      await backend.aiSendCode(email);
-      setCode("");
-      setFound(null);
-      setWait(60);
-      setStep("code");
-    });
-
-  const signIn = (address: string, withCode: string) =>
-    during(async () => {
-      try {
-        await setSetting("ai_account", await backend.aiSignIn(address, withCode));
-        setStep("offer");
-        setHandover(null);
-      } finally {
-        setCode("");
-      }
-    });
-
+  const accounts = useStore((s) => s.accounts);
+  const ai = useOpenWrenAi();
+  const [address, setAddress] = useState(accounts[0]?.address ?? "");
+  /** The question open in the account panel: signing out, or deleting the account. */
+  const [asking, setAsking] = useState<"sign-out" | "delete" | null>(null);
+  // A question answered by signing out must not be open again after the next sign-in.
+  useEffect(() => setAsking(null), [ai.signedIn]);
+  const { account, busy } = ai;
   const panel = "mt-2 rounded-[14px] border border-line bg-sel p-5";
-  const main = "inline-flex h-11 items-center gap-2 rounded-xl bg-brand px-5 font-semibold text-white hover:opacity-90 disabled:opacity-60";
-  const quiet = "inline-flex h-11 items-center rounded-xl border border-edge bg-card px-4 text-ink hover:bg-hover disabled:opacity-60";
+  const back = (
+    <IconButton label="Back" onClick={ai.cancel}>
+      <IconArrowLeft size={18} />
+    </IconButton>
+  );
 
-  // The welcome page in the browser handed a sign-in over. Any web page could open such a link, so it is only offered.
-  if (handover && !signedIn) {
+  if (ai.phase === "confirming") {
     return (
-      <section className={panel} aria-label="Sign in to OpenWren AI">
-        <h3 className="text-[19px] font-semibold">Sign in to OpenWren AI?</h3>
-        <p className="mt-1 text-ink2">
-          Your browser asked OpenWren to sign in as <span className="selectable font-semibold text-ink">{handover.email}</span>. Go on only if you just started a trial or signed in there yourself.
-        </p>
+      <section className={panel} aria-label="Confirming your address">
+        <div className="flex items-start gap-2.5">
+          {back}
+          <div role="status">
+            <h3 className="text-[19px] font-semibold">Confirming your address</h3>
+            <p className="text-ink2">
+              A code is on its way to <span className="selectable font-semibold text-ink">{ai.email}</span>. OpenWren reads it from your inbox here, so there is nothing to type.
+            </p>
+          </div>
+        </div>
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button type="button" className={main} disabled={busy} onClick={() => void signIn(handover.email, handover.code)}>
-            {busy ? "Signing in…" : "Sign in"}
+          <button type="button" className={quietButton} onClick={ai.typeCode}>
+            Type the code yourself
           </button>
-          <button type="button" className={quiet} onClick={() => setHandover(null)}>
-            Not now
-          </button>
-          <Outcome result={result} />
+          <Outcome result={ai.result} />
         </div>
       </section>
     );
   }
 
-  if (!signedIn && step === "offer") {
+  if (ai.phase === "code") {
     return (
-      <section className={panel} aria-label="OpenWren AI">
-        <span className="rounded-full bg-card px-2.5 py-0.5 text-xs font-medium text-brand">3 days free</span>
-        <h3 className="mt-2 text-xl font-semibold">Nothing to set up</h3>
-        <p className="mt-1 text-ink2">One subscription, and summaries, drafts and answers work. It also pays for OpenWren.</p>
-        <ul className="mt-4 grid grid-cols-3 gap-2.5 text-[13px]">
+      <section className={panel} aria-label="Type the code">
+        <div className="mb-4 flex items-start gap-2.5">
+          {back}
+          <div>
+            <h3 className="text-[19px] font-semibold">{ai.readsInbox ? "Still waiting for the code" : "Type the code we mailed you"}</h3>
+            <p className="text-ink2">
+              <AiCodeHint ai={ai} />
+            </p>
+          </div>
+        </div>
+        <AiCode ai={ai} />
+      </section>
+    );
+  }
+
+  if (ai.phase === "card") {
+    return (
+      <section className={panel} aria-label="Waiting for the card">
+        <h3 className="text-[22px] font-semibold" role="status">
+          Finish in your browser
+        </h3>
+        <p className="mt-2 text-ink2">
+          Polar's payment page is open, with <span className="selectable font-semibold text-ink">{settings.ai_account}</span> already filled in. When the card is in, this page changes by itself.
+        </p>
+        <ul className="mt-4 flex flex-col gap-1.5 text-[14px]">
           {[
-            ["EU or US", "You choose where the model runs."],
-            ["Masked first", "Names and numbers stay on this computer."],
-            ["Not stored", "The service keeps none of your text."],
-          ].map(([title, text]) => (
-            <li key={title} className="rounded-[10px] bg-card px-3 py-2.5">
-              <div className="font-semibold">{title}</div>
-              <div className="text-ink2">{text}</div>
+            [PLAN_NAMES[ai.plan], `3 days free, then ${planPrice(ai.plan, ai.period)}, before tax`],
+            ["Sold by", "Polar, which handles the card and the tax. OpenWren never sees your card."],
+          ].map(([name, text]) => (
+            <li key={name} className="flex gap-2.5 rounded-[10px] bg-card px-3 py-2.5">
+              <span className="w-[120px] flex-none font-semibold">{name}</span>
+              <span className="text-ink2">{text}</span>
             </li>
           ))}
         </ul>
         <div className="mt-5 flex flex-wrap items-center gap-3">
-          <button type="button" className={main} onClick={() => void backend.openLink(`${OPENWREN_AI}/sign-up`)}>
-            Start the free trial
-            <IconExternalLink size={16} />
+          <button type="button" className={quietButton} disabled={busy} onClick={() => void ai.subscribe()}>
+            Open the payment page again
+            <IconExternalLink size={15} />
           </button>
-          <button type="button" className={quiet} onClick={() => (setResult(null), setStep("email"))}>
-            I already subscribed
+          <button type="button" className="h-11 rounded-xl px-3 text-ink2 hover:text-ink" onClick={ai.cancel}>
+            Not now
           </button>
+          <Outcome result={ai.result} />
         </div>
-        <p className="mt-3 text-[13px] text-ink2">Then $12 a month, before tax. The trial starts in your browser and takes a minute. Cancel any time.</p>
       </section>
     );
   }
 
-  if (!signedIn) {
-    const back = (
-      <IconButton label="Back" onClick={() => (setResult(null), setStep(step === "code" ? "email" : "offer"))}>
-        <IconArrowLeft size={18} />
-      </IconButton>
-    );
-    if (step === "email") {
-      return (
-        <section className={panel} aria-label="Sign in to OpenWren AI">
-          <div className="flex items-start gap-2.5">
-            {back}
-            <div>
-              <h3 className="text-[19px] font-semibold">Sign in to OpenWren AI</h3>
-              <p className="text-ink2">There is no password. We mail you a 6-digit code.</p>
-            </div>
-          </div>
-          <form
-            className="mt-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendCode();
-            }}
-          >
-            <label>
-              <span className={fieldCaption}>Email address</span>
-              <input className={`${fieldBox} h-11`} type="email" value={email} autoComplete="email" spellCheck={false} autoFocus onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
-            </label>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button type="submit" className={main} disabled={busy || !email.includes("@")}>
-                {busy ? "Sending…" : "Send me the code"}
-              </button>
-              <Outcome result={result} />
-            </div>
-          </form>
-        </section>
-      );
-    }
+  if (!ai.signedIn) {
+    const usable = address.includes("@");
     return (
-      <section className={panel} aria-label="Sign in to OpenWren AI">
-        <div className="flex items-start gap-2.5">
-          {back}
-          <div>
-            <h3 className="text-[19px] font-semibold">Enter the code we mailed you</h3>
-            <p className="text-ink2">
-              If <span className="selectable font-semibold text-ink">{email}</span> has an account, a code is on its way.
-            </p>
-          </div>
+      <section className={panel} aria-label="OpenWren AI">
+        <span className="rounded-full bg-card px-2.5 py-0.5 text-xs font-medium text-brand">3 days free</span>
+        <h3 className="mt-2 text-xl font-semibold">Nothing to set up</h3>
+        <div className="mt-4 flex flex-col gap-3">
+          <PeriodSwitch period={ai.period} onChange={ai.setPeriod} />
+          <PlanCards detail plan={ai.plan} period={ai.period} onChange={ai.setPlan} />
         </div>
-        {found && found !== code && (
-          <div className="mt-4 flex items-center gap-3 rounded-xl bg-card px-3 py-2.5 text-[14px]">
-            <IconMail size={18} className="flex-none text-brand" />
-            <span className="min-w-0 flex-1">
-              The code just arrived in your inbox here: <strong className="font-semibold">{found}</strong>
-            </span>
-            <button type="button" className="h-8 flex-none rounded-lg bg-soft px-3.5 font-semibold text-on-soft" disabled={busy} onClick={() => void signIn(email, found)}>
-              Use it
-            </button>
-          </div>
-        )}
         <form
-          className="mt-4"
+          className="mt-5 flex flex-wrap items-center gap-2.5"
           onSubmit={(e) => {
             e.preventDefault();
-            void signIn(email, code);
+            void ai.start(address, "trial");
           }}
         >
-          <CodeBoxes
-            value={code}
-            onChange={(typed) => {
-              setCode(typed);
-              // The sixth digit signs in; no need to reach for the button.
-              if (typed.length === 6 && !busy) void signIn(email, typed);
-            }}
-          />
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button type="submit" className={main} disabled={busy || code.length !== 6}>
-              {busy ? "Signing in…" : "Sign in"}
-            </button>
-            {wait > 0 ? (
-              <span className="text-[13px] text-ink2">
-                No mail? Send again in 0:{String(wait).padStart(2, "0")}
-              </span>
-            ) : (
-              <button type="button" className="text-[13px] text-ink2 underline hover:text-ink" disabled={busy} onClick={() => void sendCode()}>
-                Send the code again
-              </button>
-            )}
-            <Outcome result={result} />
-          </div>
+          <AiAddress value={address} onChange={setAddress} />
+          <button type="submit" className={mainButton} disabled={busy || !usable}>
+            {busy ? "Sending the code…" : "Start the free trial"}
+          </button>
+          <button type="button" className={quietButton} disabled={busy || !usable} onClick={() => void ai.start(address, "sign-in")}>
+            Sign in
+          </button>
         </form>
+        <p className="mt-3 text-[13px] text-ink2">3 days free on both, before tax. Cancel or change plan any time.</p>
+        <Outcome result={ai.result} />
       </section>
     );
   }
 
-  const region = settings.ai_region === "us" ? "us" : "eu";
+  const region = settings.ai_region === "us" || settings.ai_region === "eu" ? settings.ai_region : "";
   const daysLeft = trialDaysLeft(account?.trialEnds, new Date());
-  const state = !account ? null : !account.paid ? "ended" : daysLeft > 0 ? "trial" : "paid";
+  const state = !account ? null : !account.paid ? "off" : daysLeft > 0 ? "trial" : "paid";
+  /** What the running subscription costs, such as "$199 a year". Empty when the service did not say which plan it is. */
+  const bought = account?.plan && account.period ? planPrice(account.plan, account.period) : "";
+  const plus = account?.paid && account.plan === "plus";
+  const row = "flex items-center gap-3.5 border-b border-edge px-4 py-3.5 last:border-b-0";
   return (
     <section className="mt-2 rounded-[14px] border border-edge" aria-label="Your OpenWren AI account">
-      <div className="flex items-center gap-3 border-b border-edge px-4 py-3.5">
+      <div className={row}>
         <span aria-hidden="true" className="flex h-[38px] w-[38px] flex-none items-center justify-center rounded-full bg-soft font-semibold text-on-soft">
           {(settings.ai_account ?? "?").charAt(0).toUpperCase()}
         </span>
         <div className="min-w-0 flex-1">
           <div className="selectable truncate font-semibold">{settings.ai_account}</div>
           <div className="text-[13px] text-ink2">
-            {state === "trial" && `Free until ${day(account!.trialEnds!)}, then $12 a month`}
-            {state === "paid" && "$12 a month, before tax"}
-            {state === "ended" && 'The AI features are off for this account. "Manage billing" starts it again.'}
+            {state === "trial" && `Free until ${day(account!.trialEnds!)}${bought ? `, then ${bought}` : ""}`}
+            {state === "paid" && [account!.plan ? `${PLAN_NAMES[account!.plan]}${bought ? `, ${bought}` : ""}.` : "Subscribed.", account!.renews ? `Renews ${day(account!.renews)}.` : ""].join(" ")}
+            {state === "off" && "No running subscription"}
           </div>
         </div>
         {state && (
-          <span className={`flex flex-none items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium ${state === "ended" ? "bg-warn text-on-warn" : "bg-soft text-on-soft"}`}>
+          <span className={`flex flex-none items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium ${state === "off" ? "bg-warn text-on-warn" : "bg-soft text-on-soft"}`}>
             <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-current" />
-            {state === "trial" ? `Trial, ${daysLeft} ${daysLeft === 1 ? "day" : "days"} left` : state === "paid" ? "Subscribed" : "Ended"}
+            {state === "trial" ? `Trial, ${daysLeft} ${daysLeft === 1 ? "day" : "days"} left` : state === "paid" ? (plus ? "Plus" : "Subscribed") : "Off"}
           </span>
         )}
+        <Menu
+          label="More for this account"
+          align="right"
+          button={<IconDots size={18} />}
+          items={[
+            { label: "Sign out…", onSelect: () => setAsking("sign-out") },
+            { label: "Delete account…", danger: true, onSelect: () => setAsking("delete") },
+          ]}
+        />
       </div>
-      <div className="flex items-center gap-3.5 border-b border-edge px-4 py-3.5">
+      {!account && ai.result && !ai.result.ok && !asking && (
+        <div className={row} role="alert">
+          <div className="min-w-0 flex-1">
+            <div>OpenWren AI could not be reached</div>
+            <div className="selectable text-[13px] text-ink2">{ai.result.text}</div>
+          </div>
+          <Button onClick={ai.reload}>Try again</Button>
+        </div>
+      )}
+      {account && ai.result && !ai.result.ok && !asking && (
+        <div className={row} role="alert">
+          <Outcome result={ai.result} />
+        </div>
+      )}
+      {/* A question takes the row's full width, with its answers on a line of their own: beside the text they squeezed it into a narrow column. */}
+      {asking === "sign-out" && (
+        <div className="border-b border-edge px-4 py-3.5" role="alert">
+          <div>Sign out of OpenWren AI?</div>
+          <div className="text-[13px] text-ink2">Your subscription keeps running.</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button disabled={busy} onClick={() => void ai.signOut()}>
+              This computer
+            </Button>
+            <Button disabled={busy} onClick={() => void ai.signOutEverywhere()}>
+              All my computers
+            </Button>
+            <Button onClick={() => setAsking(null)}>Cancel</Button>
+            <Outcome result={ai.result} />
+          </div>
+        </div>
+      )}
+      {asking === "delete" && (
+        <div className="border-b border-edge px-4 py-3.5" role="alert">
+          <div>Delete this account?</div>
+          <div className="text-[13px] text-ink2">It ends the subscription now and removes your address and usage counts from the service.</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button disabled={busy} className="text-danger" onClick={() => void ai.deleteAccount()}>
+              {busy ? "Deleting…" : "Delete"}
+            </Button>
+            <Button onClick={() => setAsking(null)}>Keep it</Button>
+            <Outcome result={ai.result} />
+          </div>
+        </div>
+      )}
+      {state === "off" && (
+        <div className="border-b border-edge px-5 py-6">
+          <h3 className="text-xl font-semibold">Summaries, drafts and answers are paused</h3>
+          <p className="mt-2 text-ink2">Nothing is charged. Your mail and everything else in OpenWren work as before.</p>
+          <div className="mt-4 flex flex-col gap-3">
+            <PeriodSwitch period={ai.period} onChange={ai.setPeriod} />
+            <PlanCards plan={ai.plan} period={ai.period} onChange={ai.setPlan} />
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button type="button" className={mainButton} disabled={busy} onClick={() => void ai.subscribe()}>
+              Subscribe
+              <IconExternalLink size={15} />
+            </button>
+            <span className="text-[13px] text-ink2">{planPrice(ai.plan, ai.period)}, before tax. You pay on Polar's page in your browser.</span>
+          </div>
+        </div>
+      )}
+      <div className={row}>
         <div className="min-w-0 flex-1">
           <div>Where the model runs</div>
-          <div className="text-[13px] text-ink2">Claude Haiku on Amazon Bedrock, inside that region. Your text is not kept.</div>
+          {!region && <div className="text-[13px] text-ink2">Pick one. Until you do, Europe is used.</div>}
         </div>
         <Switch
           small
@@ -385,36 +447,24 @@ function OpenWrenAi() {
           onChange={(where) => void setSetting("ai_region", where)}
         />
       </div>
-      {account && (
-        <div className="flex flex-col gap-3 border-b border-edge px-4 py-3.5">
+      {account && state !== "off" && (
+        <div className="flex flex-col gap-3 border-b border-edge px-4 py-3.5 last:border-b-0">
           <Usage label="Today" used={account.usedToday} limit={account.dailyLimit} of="daily" />
           <Usage label="Last 7 days" used={account.usedThisWeek} limit={account.weeklyLimit} of="weekly" />
-          <span className="text-[13px] text-ink2">Reading and answering mail stays far below the limits. The daily one starts again at midnight UTC.</span>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-        <Button onClick={() => void backend.openLink(`${OPENWREN_AI}/account`)}>
-          Manage billing
-          <IconExternalLink size={14} />
-        </Button>
-        <Button disabled={busy} onClick={() => void during(async () => (await backend.aiTest(), setResult({ ok: true, text: "Working" })))}>
-          {busy ? "Checking…" : "Check the connection"}
-        </Button>
-        <Outcome result={result} />
-        <span className="flex-1" />
-        <button
-          type="button"
-          className="h-[34px] rounded-full px-3 text-ink2 hover:bg-hover hover:text-ink"
-          onClick={() =>
-            void during(async () => {
-              await backend.aiSignOut();
-              await setSetting("ai_account", "");
-            })
-          }
-        >
-          Sign out
-        </button>
-      </div>
+      {state && state !== "off" && (
+        <div className={row}>
+          <div className="min-w-0 flex-1">
+            <div>Billing</div>
+            <div className="text-[13px] text-ink2">{state === "trial" ? `First payment on ${day(account!.trialEnds!)}. Cancel before then and nothing is charged.` : "Change plan or period, card, invoices and cancelling, on Polar's page."}</div>
+          </div>
+          <Button disabled={busy} onClick={() => void ai.manageBilling()}>
+            Manage billing
+            <IconExternalLink size={14} />
+          </Button>
+        </div>
+      )}
     </section>
   );
 }
@@ -429,11 +479,6 @@ function Model() {
   const [busy, setBusy] = useState(false);
   const refresh = () => void backend.aiStatus().then(setStatus).catch(() => {});
   useEffect(refresh, []);
-  const handover = useStore((s) => s.aiHandover);
-  // A sign-in handed over from the service's welcome page means the service is what the user wants.
-  useEffect(() => {
-    if (handover && settings.ai_provider !== "openwren") void setSetting("ai_provider", "openwren");
-  }, [handover]);
   const ours = settings.ai_provider === "openwren";
 
   /** Saves a key that was typed, then asks the server one short question that holds no mail. */
@@ -475,7 +520,6 @@ function Model() {
 
   return (
     <>
-      <p className="mb-4 text-[13px] text-ink2">Nothing is sent until a model is set up, and then only when you ask for a summary, a draft or an answer.</p>
       <div className={heading}>Where the model comes from</div>
       <Switch
         label="Where the model comes from"
@@ -506,6 +550,13 @@ function Model() {
                 <input className={fieldBox} type="password" value={key} placeholder={status?.hasKey ? "Leave empty to keep it" : "Not needed by every server"} autoComplete="off" onChange={(e) => setKey(e.target.value)} />
               </label>
             </div>
+            <label className="mt-3 flex items-start gap-2.5">
+              <input type="checkbox" className="mt-1 flex-none" checked={settings.ai_thinking === "off"} onChange={(e) => void setSetting("ai_thinking", e.target.checked ? "off" : "on")} />
+              <span>
+                Answer without thinking first
+                <span className="block text-[13px] text-ink2">Faster with models that think before they answer. Works with OpenRouter; another server may refuse the request, so leave it off there.</span>
+              </span>
+            </label>
             <div className="mt-3 flex items-center gap-3">
               <Button disabled={busy || !settings.ai_server?.trim() || !settings.ai_model?.trim()} onClick={() => void test()}>
                 {busy ? "Asking…" : key.trim() ? "Save key and test" : "Test"}
@@ -536,8 +587,9 @@ function Model() {
       <OnOff label="Write and rewrite" on={settings.ai_write !== "off"} onChange={(on) => void setSetting("ai_write", on ? "on" : "off")} />
       <p className={note}>A draft from a short note with "Write for me", and a change to text you select while writing. You always press Send yourself.</p>
       <OnOff label="Ask your mailbox" on={settings.ai_ask !== "off"} onChange={(on) => void setSetting("ai_ask", on ? "on" : "off")} />
+      <OnOff label="Show how long each answer took" on={settings.ai_timing === "on"} onChange={(on) => void setSetting("ai_timing", on ? "on" : "off")} />
+      <p className={note}>For comparing models. The time is shown when an answer arrives and in the list of requests under "What may be sent".</p>
       <p className={note}>Three words or more in the search box are read as a question, asked when you press Enter. First the question alone goes to the model, which says what to search for. The search runs on this computer; only the few messages it finds go to the model for the answer.</p>
-      <Button onClick={() => void setSetting("ai_consent", "no")}>Switch the AI features off</Button>
     </>
   );
 }
@@ -545,6 +597,8 @@ function Model() {
 /** The rules for what leaves this computer, and the list of what did. */
 function Rules() {
   const settings = useStore((s) => s.settings);
+  /** With the option on, the list also says how long each answer took and which model gave it. */
+  const timing = settings.ai_timing === "on";
   const setSetting = useStore((s) => s.setSetting);
   const showSent = useStore((s) => s.showSent);
   const accounts = useStore((s) => s.accounts);
@@ -583,9 +637,15 @@ function Rules() {
 
   return (
     <>
-      <p className="mb-4 text-[13px] text-ink2">These rules always apply, to every model.</p>
-      <OnOff label="Show me the text before it is sent" on={settings.ai_preview !== "off"} onChange={(on) => void setSetting("ai_preview", on ? "on" : "off")} />
-      <p className={note}>You see exactly what goes out and can cancel.</p>
+      <div className={heading}>Show me the text before it is sent</div>
+      <div className="mb-5 flex gap-2" role="radiogroup" aria-label="Show me the text before it is sent">
+        <Chip on={settings.ai_preview !== "off"} onClick={() => void setSetting("ai_preview", "on")}>
+          On
+        </Chip>
+        <Chip on={settings.ai_preview === "off"} onClick={() => void setSetting("ai_preview", "off")}>
+          Off
+        </Chip>
+      </div>
 
       <div className={heading}>Never send</div>
       <p className="mb-2 text-[13px] text-ink2">Mail from these senders, in these folders or of these accounts never goes to a model.</p>
@@ -662,7 +722,6 @@ function Rules() {
           Names, email addresses, phone numbers, bank and card numbers: masked as placeholders such as [NAME_1]
         </li>
       </ul>
-      <p className="mb-5 text-[13px] text-ink2">All of this is found on this computer, without a model. Addresses, bank and card numbers are found by their shape. Digits are masked as a phone number only when they are a real one. Names are those of the people you have exchanged mail with, so a name nobody wrote to you under is not found, and nothing hides what a message is about. The real values are put back into the answer here.</p>
 
       <div className="mb-1 flex items-baseline gap-2">
         <span className="font-semibold">Requests</span>
@@ -678,6 +737,7 @@ function Rules() {
               <th className="w-[84px] border-b border-edge py-1.5 pr-2 font-normal">For</th>
               <th className="border-b border-edge py-1.5 pr-2 font-normal">About</th>
               <th className="w-[120px] border-b border-edge py-1.5 pr-2 font-normal">Sent to</th>
+              {timing && <th className="w-[64px] border-b border-edge py-1.5 pr-2 text-right font-normal">Took</th>}
               <th className="w-[40px] border-b border-edge py-1.5 font-normal">
                 <span className="sr-only">Open</span>
               </th>
@@ -692,7 +752,10 @@ function Rules() {
                   <div className="truncate">{r.subject || "(no subject)"}</div>
                   {r.result === "held" && <div className="text-ink2">Held back. {r.reason}</div>}
                 </td>
-                <td className="truncate border-b border-edge py-1.5 pr-2 text-ink2">{r.result === "held" ? "Nowhere" : r.host}</td>
+                <td className="truncate border-b border-edge py-1.5 pr-2 text-ink2" title={r.model || undefined}>
+                  {r.result === "held" ? "Nowhere" : timing && r.model ? r.model : r.host}
+                </td>
+                {timing && <td className="border-b border-edge py-1.5 pr-2 text-right whitespace-nowrap text-ink2">{r.tookMs != null ? tookText(r.tookMs) : ""}</td>}
                 <td className="border-b border-edge py-1.5 text-right">
                   {r.result === "sent" && (
                     <button type="button" className="text-brand hover:underline" aria-label={`See what was sent for ${r.subject}`} onClick={() => void showSent(r.id)}>
@@ -709,10 +772,19 @@ function Rules() {
   );
 }
 
-/** The user's own notes on the people they write with, by address. */
-function Contacts() {
+/** The memory's entry for the user themself, kept among the addresses under this key. */
+const YOU = { address: "you", name: "About you" };
+
+/**
+ * What the AI remembers: short notes about the user and about the people they write with.
+ * It adds them itself while it drafts (they come back with the draft, in the same request),
+ * and the user can add, remove or forget any of them here.
+ */
+function Memory() {
+  const settings = useStore((s) => s.settings);
+  const setSetting = useStore((s) => s.setSetting);
   const [list, setList] = useState<ContactNotes[]>([]);
-  const [open, setOpen] = useState<{ address: string; name: string } | null>(null);
+  const [open, setOpen] = useState<{ address: string; name: string } | null>(YOU);
   const [typed, setTyped] = useState("");
   const [found, setFound] = useState<Contact[]>([]);
   const [note, setNote] = useState("");
@@ -722,7 +794,7 @@ function Contacts() {
       .contactsWithNotes()
       .then((all) => {
         setList(all);
-        setOpen((now) => now ?? all[0] ?? null);
+        setOpen((now) => now ?? YOU);
       })
       .catch((e) => setProblem(errorText(e)));
   useEffect(() => void load(), []);
@@ -760,51 +832,80 @@ function Contacts() {
   };
   const entry = neverSendEntry(typed);
   const row = "flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left";
+  const you = open?.address === YOU.address;
+  const people = list.filter((c) => c.address !== YOU.address);
+  const count = (n: number) => (n === 0 ? "Nothing yet" : n === 1 ? "1 note" : `${n} notes`);
+  const forgetAll = () => {
+    setProblem("");
+    void Promise.all(list.map((c) => backend.setContactNotes(c.address, [])))
+      .then(load)
+      .catch((e) => setProblem(errorText(e)));
+  };
 
   return (
     <>
-      <p className="mb-4 text-[13px] text-ink2">Notes you keep about an address, so a draft or a summary knows who it is about. They are stored encrypted on this computer, and only you add them.</p>
-      <div className="flex min-h-[300px] gap-4">
-        <div className="w-[190px] flex-none">
-          <input className={`${fieldBox} mb-2`} value={typed} placeholder="Find a contact" aria-label="Find a contact" autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} />
+      <p className="mb-3 text-[13px] text-ink2">What the AI remembers to write better drafts: how you like to write, and who people are to you. It adds a note when your instruction for a draft tells it something lasting. Memory stays on this computer, encrypted.</p>
+      <div className="mb-4 flex items-center gap-2 text-[14px]" role="radiogroup" aria-label="Let the AI add to its memory">
+        <span className="mr-1">Let the AI add to its memory</span>
+        <Chip on={settings.ai_memory !== "off"} onClick={() => void setSetting("ai_memory", "on")}>
+          On
+        </Chip>
+        <Chip on={settings.ai_memory === "off"} onClick={() => void setSetting("ai_memory", "off")}>
+          Off
+        </Chip>
+        <span className="flex-1" />
+        {list.length > 0 && (
+          <Button className="h-7 flex-none text-[13px] text-danger" onClick={forgetAll}>
+            Forget everything
+          </Button>
+        )}
+      </div>
+      <div className="flex min-h-[300px] gap-4 text-[14px]">
+        <div className="w-[150px] flex-none">
+          <input className={`${fieldBox} mb-2 text-[14px]`} value={typed} placeholder="Find a person" aria-label="Find a person" autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} />
           {typed.trim() ? (
             <>
               {found.map((c) => (
                 <button key={c.address} type="button" className={`${row} hover:bg-hover`} onClick={() => choose(c)}>
                   <span className="max-w-full truncate">{c.name || c.address}</span>
-                  <span className="max-w-full truncate text-xs text-ink2">{c.address}</span>
+                  <span className="max-w-full truncate text-[13px] text-ink2">{c.address}</span>
                 </button>
               ))}
               {/* Someone not written with yet: a full address is enough. */}
               {entry?.kind === "sender" && !found.some((c) => c.address.toLowerCase() === entry.value) && (
                 <button type="button" className={`${row} hover:bg-hover`} onClick={() => choose({ address: entry.value, name: "" })}>
                   <span className="max-w-full truncate">{entry.value}</span>
-                  <span className="text-xs text-ink2">Add notes on this address</span>
+                  <span className="text-[13px] text-ink2">Remember something about this address</span>
                 </button>
               )}
               {found.length === 0 && entry?.kind !== "sender" && <p className="px-2.5 text-[13px] text-ink3">Nobody found. Type the full address to add someone.</p>}
             </>
-          ) : list.length === 0 ? (
-            <p className="px-2.5 text-[13px] text-ink3">No notes yet. Find a contact to add the first.</p>
           ) : (
-            list.map((c) => (
-              <button key={c.address} type="button" aria-current={open?.address === c.address} className={`${row} ${open?.address === c.address ? "bg-sel" : "hover:bg-hover"}`} onClick={() => choose(c)}>
-                <span className="max-w-full truncate">{c.name || c.address}</span>
-                <span className="text-xs text-ink2">{c.notes.length === 1 ? "1 note" : `${c.notes.length} notes`}</span>
+            <>
+              <button type="button" aria-current={you} className={`${row} ${you ? "bg-sel" : "hover:bg-hover"}`} onClick={() => choose(YOU)}>
+                <span className="max-w-full truncate">{YOU.name}</span>
+                <span className="text-[13px] text-ink2">{count(list.find((c) => c.address === YOU.address)?.notes.length ?? 0)}</span>
               </button>
-            ))
+              {people.map((c) => (
+                <button key={c.address} type="button" aria-current={open?.address === c.address} className={`${row} ${open?.address === c.address ? "bg-sel" : "hover:bg-hover"}`} onClick={() => choose(c)}>
+                  <span className="max-w-full truncate">{c.name || c.address}</span>
+                  <span className="text-[13px] text-ink2">{count(c.notes.length)}</span>
+                </button>
+              ))}
+              {people.length === 0 && <p className="mt-2 px-2.5 text-[13px] text-ink3">Nobody else yet. People appear here as the AI drafts mail to them.</p>}
+            </>
           )}
         </div>
         <div className="min-w-0 flex-1 border-l border-edge pl-4">
           {!open ? (
-            <p className="text-[13px] text-ink3">Choose a contact to see or add notes.</p>
+            <p className="text-[13px] text-ink3">Choose who to see the memory of.</p>
           ) : (
             <>
               <div className="mb-3">
-                <div className="selectable truncate">{open.name || open.address}</div>
-                {open.name && <div className="selectable truncate text-[13px] text-ink3">{open.address}</div>}
+                <div className="selectable truncate font-semibold">{open.name || open.address}</div>
+                {you ? <div className="text-[13px] text-ink3">How you like your mail written</div> : open.name && <div className="selectable truncate text-[13px] text-ink3">{open.address}</div>}
               </div>
-              <div className={heading}>Notes</div>
+              <div className="mb-1 text-[13px] text-ink2">Remembered</div>
               <div className="mb-2 rounded-[10px] border border-edge">
                 {notes.map((text, i) => (
                   <div key={`${i}-${text}`} className="flex items-center gap-2 border-b border-edge py-1 pr-1.5 pl-3">
@@ -818,8 +919,8 @@ function Contacts() {
                   <input
                     className="selectable min-w-0 flex-1 bg-transparent py-1 outline-none placeholder:text-ink3"
                     value={note}
-                    placeholder="Add a note, such as: handles expenses"
-                    aria-label={`Add a note on ${open.name || open.address}`}
+                    placeholder={you ? "Add one yourself, such as: I sign off with my first name" : "Add one yourself, such as: handles expenses"}
+                    aria-label={you ? "Add a note about you" : `Add a note about ${open.name || open.address}`}
                     onChange={(e) => setNote(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && addNote()}
                   />
@@ -834,16 +935,16 @@ function Contacts() {
                 </p>
               )}
               <div className="mt-4 flex items-center gap-2">
-                <span className="min-w-0 flex-1 text-xs text-ink2">Notes go to the model only with a request about a conversation this person is in.</span>
+                <span className="flex-1" />
                 {notes.length > 0 && (
                   <Button
                     className="h-7 flex-none text-[13px] text-danger"
                     onClick={() => {
                       save([]);
-                      setOpen(null);
+                      setOpen(YOU);
                     }}
                   >
-                    Forget this contact
+                    {you ? "Forget all about you" : "Forget this person"}
                   </Button>
                 )}
               </div>
@@ -858,10 +959,29 @@ function Contacts() {
 const TABS: [string, () => React.ReactNode][] = [
   ["Model and features", Model],
   ["What may be sent", Rules],
-  ["Notes on your contacts", Contacts],
+  ["Memory", Memory],
 ];
 
-/** Settings, AI: the model server, what it may be used for, and what may be sent to it. */
+/** The one switch for all the AI features, beside the page's title. Switching on is the same consent as the button under the list of what is sent. */
+export function AiSwitch() {
+  const on = useStore((s) => s.settings.ai_consent === "yes");
+  const setSetting = useStore((s) => s.setSetting);
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label="AI features"
+      title={on ? "The AI features are on. Click to switch them off." : "The AI features are off. Click to switch them on."}
+      onClick={() => void setSetting("ai_consent", on ? "no" : "yes")}
+      className={`ml-3 flex h-[22px] w-[38px] flex-none items-center rounded-full p-0.5 ${on ? "justify-end bg-brand" : "justify-start bg-ink3"}`}
+    >
+      <span className="size-[18px] rounded-full bg-white" />
+    </button>
+  );
+}
+
+/** Settings, AI: the model, what it may be used for, what may be sent to it, and what it remembers. */
 export function AiSettings() {
   const [tab, setTab] = useState(0);
   const Tab = TABS[tab][1];

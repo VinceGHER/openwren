@@ -23,9 +23,7 @@
     --danger: #ff8a80;
   }
 }
-*,
-*::before,
-*::after {
+*, *::before, *::after {
   box-sizing: border-box;
 }
 body {
@@ -71,9 +69,6 @@ main {
   margin: 0 auto;
   padding: 24px 16px 48px;
 }
-main.small {
-  max-width: 440px;
-}
 .card {
   background: var(--card);
   border: 1px solid var(--border);
@@ -101,34 +96,10 @@ ul {
   margin: 0 0 12px;
   padding-left: 20px;
 }
-label {
-  display: block;
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-input {
-  width: 100%;
-  height: 42px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--text);
-  font: inherit;
-}
-input:focus-visible,
-button:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-input.code {
-  font-size: 22px;
-  letter-spacing: 0.3em;
-  text-align: center;
-}
-button,
 a.button {
   display: inline-flex;
   align-items: center;
@@ -144,34 +115,16 @@ a.button {
   text-decoration: none;
   cursor: pointer;
 }
-button.primary,
 a.button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
-}
-button.danger {
-  color: var(--danger);
-}
-button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-button.wide {
-  width: 100%;
-  margin-top: 14px;
 }
 .row {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 14px;
-}
-.error {
-  color: var(--danger);
-  font-size: 14px;
-  margin: 10px 0 0;
-  min-height: 1.4em;
 }
 .note {
   background: var(--tint);
@@ -188,22 +141,6 @@ button.wide {
   font-size: 15px;
   font-weight: 400;
   color: var(--text-2);
-}
-.meter {
-  height: 8px;
-  border-radius: 4px;
-  background: var(--border);
-  overflow: hidden;
-  margin: 6px 0 14px;
-}
-.meter span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-}
-#check {
-  margin-top: 14px;
-  min-height: 65px;
 }
 [hidden] {
   display: none !important;
@@ -224,141 +161,11 @@ table {
   font-size: 15px;
   margin-bottom: 12px;
 }
-th,
-td {
+th, td {
   text-align: left;
   vertical-align: top;
   padding: 8px 10px 8px 0;
   border-bottom: 1px solid var(--border);
-}
-button.link {
-  height: auto;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent-text);
-  font-weight: 400;
-  text-decoration: underline;
-}
-
-/* Sign-up, sign-in and welcome. */
-header nav .quiet {
-  font-size: 14px;
-}
-main.two {
-  max-width: 1040px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 48px;
-  align-items: flex-start;
-}
-main.two > * {
-  flex: 1 1 380px;
-  min-width: 0;
-}
-main.two .card.form {
-  max-width: 460px;
-  margin-top: 0;
-}
-/* On the code step the offer has been read: the card stands alone, centred. */
-main.two.alone {
-  justify-content: center;
-}
-main.two.alone .offer {
-  display: none;
-}
-main.wide-card {
-  max-width: 520px;
-}
-.card.form {
-  border-radius: 18px;
-  padding: 28px;
-}
-.card.form form,
-.card.form #started {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.card.form h1,
-.card.form h2 {
-  font-size: 22px;
-  line-height: 1.25;
-  margin: 0;
-}
-.card.form p,
-.card.form label {
-  margin: 0;
-}
-.card.form input:not(.digit) {
-  height: 48px;
-  border-radius: 12px;
-}
-.card.form button.wide,
-.card.form a.button.wide {
-  height: 48px;
-  border-radius: 12px;
-  margin-top: 4px;
-  gap: 8px;
-}
-button svg,
-a.button svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.offer {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-top: 14px;
-}
-.offer h1 {
-  font-size: 34px;
-  margin: 0;
-}
-.offer p {
-  margin: 0;
-}
-.lead {
-  font-size: 17px;
-  color: var(--text-2);
-}
-.pill {
-  align-self: flex-start;
-  font-size: 13px;
-  font-weight: 600;
-  padding: 3px 11px;
-  border-radius: 999px;
-  background: var(--tint);
-  color: var(--accent-text);
-}
-.ticks {
-  list-style: none;
-  padding: 0;
-  margin: 6px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.ticks li {
-  display: flex;
-  gap: 12px;
-}
-.tick {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin-top: 2px;
-  fill: none;
-  stroke: var(--ok);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 :root {
   --ok: #1a7f4b;
@@ -369,116 +176,4 @@ a.button svg {
     --ok: #6fd39a;
     --ok-soft: #173524;
   }
-}
-.steps {
-  list-style: none;
-  margin: 0 0 6px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-2);
-}
-.steps li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.steps li span {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-}
-.steps li.now {
-  color: var(--text);
-  font-weight: 600;
-}
-.steps li.now span {
-  background: var(--accent);
-  color: #fff;
-}
-.steps li.done span {
-  background: var(--tint);
-  color: var(--accent-text);
-}
-.steps li.done svg {
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.steps li.rule {
-  flex: 1 1 0;
-  height: 1px;
-  background: var(--border);
-}
-.digits {
-  display: flex;
-  gap: 8px;
-  justify-content: space-between;
-}
-input.digit {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 56px;
-  height: 60px;
-  padding: 0;
-  border-radius: 12px;
-  font-size: 26px;
-  font-weight: 600;
-  text-align: center;
-}
-.split {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-}
-.split > :first-child {
-  flex-grow: 1;
-}
-.badge-ok {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: var(--ok-soft);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.badge-ok .tick {
-  width: 24px;
-  height: 24px;
-  margin: 0;
-  stroke-width: 2.4;
-}
-.next {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 18px;
-  border-radius: 14px;
-  background: var(--bg);
-  margin-top: 6px;
-}
-.next h2 {
-  font-size: 16px !important;
-}
-.links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  font-size: 14px;
-}
-body[data-page="sign-up"] header,
-body[data-page="sign-up"] footer {
-  max-width: 1040px;
 }

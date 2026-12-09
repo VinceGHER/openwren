@@ -10,7 +10,6 @@
   <body data-page="text">
     <header>
       <a class="brand" href="/"><img src="/openwren-logo.svg" alt="" />OpenWren AI</a>
-      <nav><a href="/sign-in">Sign in</a></nav>
     </header>
     <main>
       <h1>Privacy</h1>
@@ -18,7 +17,7 @@
       <div class="card">
         <h2>What this service keeps</h2>
       <table>
-        <tr><th>Kept</th><td>Your email address. Whether your subscription is running. How many tokens you used on each day, as one number a day, for the usage limits and for our own statistics. A sign-in code for up to 10 minutes, in a form that cannot be read back.</td></tr>
+        <tr><th>Kept</th><td>Your email address, once you have confirmed it with a code. Whether your subscription is running. How many tokens you used on each day, as one number a day, for the usage limits and for our own statistics. A sign-in code for up to 10 minutes, and a count of the codes mailed to an address that day, both in a form that cannot be read back.</td></tr>
         <tr><th>Not kept</th><td>The text you send and the answers. Your requests. A password (there is none). The address of your computer. Which region you chose.</td></tr>
       </table>
       </div>
@@ -29,16 +28,16 @@
       <div class="card">
         <h2>Who else is involved</h2>
         <table>
-          <tr><th>Amazon Web Services</th><td>Runs the model (Claude Haiku on Amazon Bedrock) in the region you chose, the EU or the US, with data retention switched off. Also delivers the mail that carries your sign-in code.</td></tr>
-          <tr><th>Cloudflare</th><td>Runs this service and holds its database, in the EU. Its check on the sign-up page (Turnstile) tells people from scripts.</td></tr>
+          <tr><th>OpenRouter</th><td>A company in the United States that routes each request to the model, Claude Haiku, in the region you chose: Europe (the EU and EEA, the United Kingdom and Switzerland) or the United States. A request that cannot be handled in that region fails. In Europe the model runs on Amazon's or Google's servers under OpenRouter's contract. Every request demands that nothing of it is kept or used for training. OpenRouter does not log your text on these regional addresses; it screens what passes for child sexual abuse material and may keep content it flags.</td></tr>
+          <tr><th>Cloudflare</th><td>Runs this service and holds its database, in the EU. Also delivers the mail that carries your sign-in code.</td></tr>
           <tr><th>Polar</th><td>Sells the subscription as merchant of record. It holds your name, email address, billing address and what it needs of your card. It is based in the US.</td></tr>
         </table>
       </div>
       <div class="card">
         <h2>Your choices</h2>
         <ul>
-          <li>See and end your subscription: "Manage billing" on your account page.</li>
-          <li>Delete everything this service keeps about you: "Delete account" on your account page. It happens at once.</li>
+          <li>See and end your subscription: "Manage billing" in the mail app, under Settings, AI.</li>
+          <li>Delete everything this service keeps about you: "Delete account" in the same place. It happens at once.</li>
           <li>Use OpenWren's AI features without this service: enter your own model server in the app instead.</li>
         </ul>
       </div>

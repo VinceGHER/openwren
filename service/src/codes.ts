@@ -7,6 +7,8 @@ import { hex, hmac, same } from "./crypto";
 export const CODE_SECONDS = 600;
 /** A new code for the same address is sent only this long after the last one. */
 export const RESEND_SECONDS = 60;
+/** Code mails one address gets in a day (UTC). */
+export const DAILY_CODES = 5;
 /** Wrong guesses a code survives. */
 export const MAX_TRIES = 5;
 

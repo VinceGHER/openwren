@@ -1,8 +1,5 @@
 import type { NeverSend } from "../types";
 
-/** Where OpenWren AI, the paid service, lives. */
-export const OPENWREN_AI = "https://ai.openwren.app";
-
 /** True when a model is set up: a sign-in to OpenWren AI, or the user's own server and model. */
 export function aiModelReady(settings: Record<string, string>): boolean {
   if (settings.ai_provider === "openwren") return !!settings.ai_account?.trim();
@@ -71,4 +68,9 @@ export function answerHtml(text: string): string {
     .filter(Boolean)
     .map((block) => `<p>${escape(block).replace(/\n/g, "<br>")}</p>`)
     .join("");
+}
+
+/** How long a model took, for reading at a glance: "850 ms" under a second, "2.4 s" above. */
+export function tookText(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }

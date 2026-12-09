@@ -3,14 +3,19 @@
 // What passes through and what stays: mail text arrives on the model routes,
 // goes to the model and comes back. It is held in memory for that request and
 // written nowhere: not to the database, not to a log, not into an error.
-// The database holds accounts, waiting sign-in codes and token counts only.
+// The database holds accounts, waiting sign-in codes, how many codes an address
+// was mailed today, and token counts only.
+//
+// Every route here is called by the mail app. The service has no sign-in pages:
+// an account is an email address, proven with a mailed code, and the app holds
+// the token that proof gives.
 
-import { CODE_SECONDS, RESEND_SECONDS, cleanEmail, codeHash, judge, newCode, type Waiting } from "./codes";
-import { hex, hmac, same } from "./crypto";
-import { fromConverse, toConverse, toOpenAi } from "./converse";
+import { CODE_SECONDS, DAILY_CODES, RESEND_SECONDS, cleanEmail, codeHash, judge, newCode, type Waiting } from "./codes";
+import { hex, hmac } from "./crypto";
+import { PROMPT_BYTES, promptBytes, readAnswer, readChat, toOpenAi, weighed } from "./chat";
 import { blockedUntil, setting, shift, used, utcDay } from "./limits";
-import { converse, createCheckout, customerState, endSubscription, isUuid, localModel, mailCode, passedTurnstile, portalUrl, type Aws, type Fetch, type Polar } from "./outside";
-import { TOKEN_SECONDS, makeToken, readToken, tokenHolds, type Kind } from "./tokens";
+import { ask, createCheckout, customerState, endSubscription, isOffer, isUuid, mailCode, portalUrl, type Fetch, type Mailer, type Polar } from "./outside";
+import { makeToken, readToken, tokenHolds } from "./tokens";
 import { fromPolar } from "./webhook";
 
 interface Limiter {
@@ -24,22 +29,28 @@ export interface Env {
   ORIGIN: string;
   SECRET: string;
   POLAR_API: string;
-  POLAR_PRODUCT: string;
+  /** The four products at Polar: OpenWren AI and OpenWren AI Plus, each by the month and by the year. */
+  POLAR_AI_MONTH: string;
+  POLAR_AI_YEAR: string;
+  POLAR_PLUS_MONTH: string;
+  POLAR_PLUS_YEAR: string;
   POLAR_TOKEN: string;
   POLAR_WEBHOOK_SECRET: string;
-  AWS_ACCESS_KEY_ID: string;
-  AWS_SECRET_ACCESS_KEY: string;
-  REGION_EU: string;
-  MODEL_EU: string;
-  REGION_US: string;
-  MODEL_US: string;
+  /** Cloudflare Email Sending, for the code mails. */
+  EMAIL: Mailer;
+  OPENROUTER_KEY: string;
+  /** OpenRouter's regional addresses: a request sent to one is answered inside that region or not at all. */
+  MODEL_URL_EU: string;
+  MODEL_URL_US: string;
+  MODEL_NAME: string;
   MAX_OUTPUT_TOKENS?: string;
   DAILY_TOKENS?: string;
   WEEKLY_TOKENS?: string;
-  MAIL_REGION: string;
+  /** How many times the daily and weekly limits an OpenWren AI Plus account has. */
+  PLUS_TIMES?: string;
+  /** How many input tokens one output token costs: the model's output price divided by its input price. */
+  OUTPUT_WEIGHT?: string;
   MAIL_FROM: string;
-  TURNSTILE_SITE_KEY: string;
-  TURNSTILE_SECRET: string;
   /** Local development only, and honoured only while ORIGIN is a localhost address: see `onThisComputer`. */
   DEV_CODE?: string;
   DEV_MODEL_URL?: string;
@@ -58,13 +69,13 @@ interface User {
   paid: number;
   token_version: number;
   trial_end: string | null;
+  plan: string | null;
+  renews: string | null;
 }
-
-const COOKIE = "__Host-openwren";
 
 /**
  * True for a copy of the service running on a developer's own computer. Only then do the DEV_
- * variables count: DEV_CODE in place of a mailed code, DEV_MODEL_URL in place of Bedrock.
+ * variables count: DEV_CODE in place of a mailed code, DEV_MODEL_URL in place of OpenRouter.
  * On the real service ORIGIN is its https address, so setting them there does nothing.
  */
 const onThisComputer = (env: Env) => env.ORIGIN.startsWith("http://localhost");
@@ -120,50 +131,22 @@ async function rows<T>(env: Env, sql: string, ...values: (string | number | null
 async function run(env: Env, sql: string, ...values: (string | number | null)[]): Promise<number> {
   return (await env.DB.prepare(sql).bind(...values).run()).meta?.changes ?? 0;
 }
-const userById = async (env: Env, id: string) => (await rows<User>(env, "SELECT id, email, paid, token_version, trial_end FROM users WHERE id = ?", id))[0];
-const userByEmail = async (env: Env, email: string) => (await rows<User>(env, "SELECT id, email, paid, token_version, trial_end FROM users WHERE email = ?", email))[0];
+const userById = async (env: Env, id: string) => (await rows<User>(env, "SELECT id, email, paid, token_version, trial_end, plan, renews FROM users WHERE id = ?", id))[0];
+const userByEmail = async (env: Env, email: string) => (await rows<User>(env, "SELECT id, email, paid, token_version, trial_end, plan, renews FROM users WHERE email = ?", email))[0];
 const usageOf = (env: Env, id: string, today: string) => rows<{ day: string; tokens: number }>(env, "SELECT day, tokens FROM usage WHERE user_id = ? AND day >= ?", id, shift(today, -6));
 
 // ---------- who is asking ----------
 
 const seconds = (now: Date) => Math.floor(now.getTime() / 1000);
 const ipOf = (request: Request) => request.headers.get("CF-Connecting-IP") ?? "unknown";
-/** True for a request the browser sent from this service's own pages. Other sites, and the other openwren.app sites, fail this. */
-const fromOwnPage = (request: Request, env: Env) => request.headers.get("Origin") === env.ORIGIN;
-
-function cookieValue(request: Request, wanted: string): string | null {
-  for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
-    const [name, ...value] = part.trim().split("=");
-    if (name === wanted) return value.join("=");
-  }
-  return null;
-}
-
-/**
- * The account a request is signed in to, for the kind of token the route accepts.
- * A browser's token is read only from its cookie and the app's only from the
- * Authorization header, so neither can be used in the other's place.
- */
-async function signedIn(request: Request, env: Env, now: Date, kind: Kind): Promise<User | null> {
+/** The account a request is signed in to: the mail app's token, in the Authorization header. */
+async function signedIn(request: Request, env: Env, now: Date): Promise<User | null> {
   const bearer = request.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
-  const raw = kind === "web" ? cookieValue(request, COOKIE) : bearer;
-  const token = raw ? readToken(raw, seconds(now)) : null;
-  if (!token || token.kind !== kind) return null;
+  const token = bearer ? readToken(bearer, seconds(now)) : null;
+  if (!token) return null;
   const user = await userById(env, token.id);
   return user && (await tokenHolds(env.SECRET, token, user.token_version)) ? user : null;
 }
-
-/**
- * After the code step of sign-up the browser carries this for an hour: the id the checkout was
- * made for, signed. It is no sign-in. Once Polar's webhook has created that account, the welcome
- * page trades it for one (see `handover`), so a new customer is not asked for a second code.
- */
-const PENDING = "__Host-openwren-new";
-const PENDING_SECONDS = 60 * 60;
-const pendingSignature = async (env: Env, id: string, expires: number) => hex(await hmac(env.SECRET, `pending:${id}:${expires}`));
-const pendingCookie = (value: string, maxAge: number) => `${PENDING}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
-
-const cookie = (token: string, maxAge: number) => `${COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 
 // ---------- codes ----------
 
@@ -176,28 +159,31 @@ async function codeIsRight(env: Env, email: string, guess: unknown, now: Date): 
   return verdict === "right";
 }
 
+/**
+ * Mails a code to any address: it is how a new customer proves theirs. What keeps the route from
+ * being used to fill someone's inbox is three limits: requests per network address, one mail a
+ * minute per address, and DAILY_CODES mails a day per address.
+ */
 async function sendCode(request: Request, env: Env, world: World): Promise<Response> {
   const body = await readJson(request, SMALL_BODY);
   const email = cleanEmail(body?.email);
-  const purpose = body?.purpose;
-  if (!email || (purpose !== "sign-up" && purpose !== "sign-in")) return sorry(400, "Enter an email address.");
+  if (!email) return sorry(400, "Enter an email address.");
   if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
   const sent = { sent: true };
-  if (purpose === "sign-up") {
-    // A sign-up code goes to any address, so it is asked for only from our own page, after Turnstile's check.
-    if (!fromOwnPage(request, env)) return sorry(403, "Start from the sign-up page.");
-    if (!(await passedTurnstile(world.fetch, env.TURNSTILE_SECRET, body?.turnstile, ipOf(request)))) return sorry(403, "The check that you are a person did not pass. Reload the page and try again.");
-  } else if (!(await userByEmail(env, email))) {
-    // The same answer whether or not the address has an account, so the route does not say who is a customer.
-    return json(200, sent);
-  }
   const now = seconds(world.now);
   await run(env, "DELETE FROM codes WHERE expires <= ?", now);
   const waiting = (await rows<Waiting>(env, "SELECT hash, expires, tries FROM codes WHERE email = ?", email))[0];
-  // One mail a minute per address at most, so the route cannot be used to fill someone's inbox.
   if (waiting && waiting.expires - CODE_SECONDS + RESEND_SECONDS > now) return json(200, sent);
   // On a developer's own computer there is no mail sender: DEV_CODE is the code, and nothing is mailed.
   const local = onThisComputer(env) && /^\d{6}$/.test(env.DEV_CODE ?? "") ? env.DEV_CODE! : null;
+  const today = utcDay(world.now);
+  // The count is kept under an HMAC of the address, so the table does not list who asked.
+  const who = hex(await hmac(env.SECRET, `mailed:${email}`));
+  if (local === null) {
+    await run(env, "DELETE FROM mailed WHERE day < ?", today);
+    const count = (await rows<{ count: number }>(env, "SELECT count FROM mailed WHERE day = ? AND who = ?", today, who))[0]?.count ?? 0;
+    if (count >= DAILY_CODES) return sorry(429, "Too many codes were mailed to this address today. Try again tomorrow.");
+  }
   const code = local ?? newCode();
   await run(
     env,
@@ -206,91 +192,68 @@ async function sendCode(request: Request, env: Env, world: World): Promise<Respo
     await codeHash(env.SECRET, email, code),
     now + CODE_SECONDS,
   );
-  const mailed = local !== null || (await mailCode(awsOf(env, world), env.MAIL_REGION, env.MAIL_FROM, email, code));
-  if (!mailed) {
+  if (local !== null) return json(200, sent);
+  if (!(await mailCode(env.EMAIL, env.MAIL_FROM, email, code))) {
     await run(env, "DELETE FROM codes WHERE email = ?", email);
-    // For a sign-in this would reveal that the address has an account, so only a sign-up is told.
-    if (purpose === "sign-up") return sorry(502, "The code could not be mailed. Try again in a minute.");
+    return sorry(502, "The code could not be mailed. Try again in a minute.");
   }
+  await run(env, "INSERT INTO mailed (day, who, count) VALUES (?, ?, 1) ON CONFLICT (day, who) DO UPDATE SET count = count + 1", today, who);
   return json(200, sent);
 }
 
 // ---------- Polar ----------
 
-const polarOf = (env: Env, world: World): Polar => ({ api: env.POLAR_API, token: env.POLAR_TOKEN, product: env.POLAR_PRODUCT, fetch: world.fetch });
-const awsOf = (env: Env, world: World): Aws => ({ keys: { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY }, fetch: world.fetch, now: world.now });
+const polarOf = (env: Env, world: World): Polar => ({
+  api: env.POLAR_API,
+  token: env.POLAR_TOKEN,
+  products: { "ai-month": env.POLAR_AI_MONTH, "ai-year": env.POLAR_AI_YEAR, "plus-month": env.POLAR_PLUS_MONTH, "plus-year": env.POLAR_PLUS_YEAR },
+  fetch: world.fetch,
+});
 
 /**
  * Brings one account in line with what Polar says about it now. This is the
- * only place an account is created or its paid flag changes: a webhook is
- * never believed on its own, it only causes this read.
+ * only place an account's paid flag changes: a webhook is never believed on
+ * its own, it only causes this read.
  * False when Polar could not be asked.
  */
 async function refresh(env: Env, world: World, id: string): Promise<boolean> {
   const state = await customerState(polarOf(env, world), id);
   if (state === "failed") return false;
   if (state === "none") {
-    await run(env, "UPDATE users SET paid = 0, trial_end = NULL WHERE id = ?", id);
+    await run(env, "UPDATE users SET paid = 0, trial_end = NULL, plan = NULL, renews = NULL WHERE id = ?", id);
     return true;
   }
   const paid = state.subscriptions.length > 0 ? 1 : 0;
   const user = await userById(env, id);
   try {
-    if (user) await run(env, "UPDATE users SET email = ?, paid = ?, trial_end = ? WHERE id = ?", state.email, paid, state.trialEnd, id);
-    else if (paid) await run(env, "INSERT INTO users (id, email, paid, trial_end) VALUES (?, ?, 1, ?)", id, state.email, state.trialEnd);
+    if (user) await run(env, "UPDATE users SET email = ?, paid = ?, trial_end = ?, plan = ?, renews = ? WHERE id = ?", state.email, paid, state.trialEnd, state.offer, state.renews, id);
+    else if (paid) await run(env, "INSERT INTO users (id, email, paid, trial_end, plan, renews) VALUES (?, ?, 1, ?, ?, ?)", id, state.email, state.trialEnd, state.offer, state.renews);
   } catch {
     // The address at Polar already belongs to another account here. Keep the addresses as they are.
-    if (user) await run(env, "UPDATE users SET paid = ?, trial_end = ? WHERE id = ?", paid, state.trialEnd, id);
+    if (user) await run(env, "UPDATE users SET paid = ?, trial_end = ?, plan = ?, renews = ? WHERE id = ?", paid, state.trialEnd, state.offer, state.renews, id);
   }
   return true;
 }
 
-async function checkout(request: Request, env: Env, world: World): Promise<Response> {
-  if (!fromOwnPage(request, env)) return sorry(403, "Start from the sign-up page.");
-  const body = await readJson(request, SMALL_BODY);
-  const email = cleanEmail(body?.email);
-  if (!email) return sorry(400, "Enter an email address.");
-  if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
-  // Only someone who can read mail at the address may start a checkout for it.
-  if (!(await codeIsRight(env, email, body?.code, world.now))) return sorry(403, WRONG_CODE);
-  const user = await userByEmail(env, email);
-  if (user?.paid) return json(200, { signIn: true });
-  // Someone who was a customer before keeps their id; a new one gets an id that is stored only once Polar reports the subscription.
-  const id = user?.id ?? crypto.randomUUID();
-  const url = await createCheckout(polarOf(env, world), id, email, `${env.ORIGIN}/welcome`);
-  if (!url) return sorry(502, "The payment page could not be opened. Try again in a minute.");
-  const expires = seconds(world.now) + PENDING_SECONDS;
-  return json(200, { url }, { "Set-Cookie": pendingCookie(`${id}.${expires}.${await pendingSignature(env, id, expires)}`, PENDING_SECONDS) });
-}
-
 /**
- * The welcome page asks this until the account exists. Then the browser that proved the address
- * before the checkout is signed in, and gets a link that signs the mail app in: it carries a
- * fresh sign-in code, which works once and for 10 minutes like a mailed one.
+ * Polar's payment page for the signed-in account: the card, then the free days. The app opens it
+ * in the browser. The body says what to buy, as { plan: "ai" | "plus", period: "month" | "year" };
+ * without one it is OpenWren AI by the month.
  */
-async function handover(request: Request, env: Env, world: World): Promise<Response> {
-  if (!fromOwnPage(request, env)) return sorry(403, "Start from the sign-up page.");
+async function checkout(request: Request, env: Env, world: World): Promise<Response> {
+  const user = await signedIn(request, env, world.now);
+  if (!user) return sorry(401, "Sign in first.");
   if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
-  const [id, expiry, signature] = (cookieValue(request, PENDING) ?? "").split(".");
-  const expires = Number(expiry);
-  const now = seconds(world.now);
-  if (!isUuid(id) || !Number.isSafeInteger(expires) || expires <= now || !signature || !same(signature, await pendingSignature(env, id, expires))) return json(200, { known: false });
-  const user = await userById(env, id);
-  // Polar's webhook has not arrived yet: the page asks again in a moment.
-  if (!user?.paid) return json(200, { known: true, ready: false });
-  const code = newCode();
-  await run(
-    env,
-    "INSERT INTO codes (email, hash, expires, tries) VALUES (?, ?, ?, 0) ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0",
-    user.email,
-    await codeHash(env.SECRET, user.email, code),
-    now + CODE_SECONDS,
-  );
-  const link = `openwren://ai/sign-in?${new URLSearchParams({ email: user.email, code })}`;
-  const headers = new Headers({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  headers.append("Set-Cookie", cookie(await makeToken(env.SECRET, "web", user.id, user.token_version, now), TOKEN_SECONDS));
-  headers.append("Set-Cookie", pendingCookie("", 0));
-  return new Response(JSON.stringify({ known: true, ready: true, email: user.email, trialEnds: user.trial_end, link }), { status: 200, headers });
+  const body = await readJson(request, SMALL_BODY);
+  const offer = `${body?.plan ?? "ai"}-${body?.period ?? "month"}`;
+  const polar = polarOf(env, world);
+  if (!isOffer(offer)) return sorry(400, "There is no such plan.");
+  if (!isUuid(polar.products[offer])) return sorry(503, "This plan cannot be bought yet. Choose another one.");
+  // Polar is asked first, so someone who has just paid is not sent to pay again.
+  await refresh(env, world, user.id);
+  if ((await userById(env, user.id))?.paid) return json(200, { paid: true });
+  const url = await createCheckout(polar, offer, user.id, user.email, `${env.ORIGIN}/done`);
+  return url ? json(200, { url }) : sorry(502, "The payment page could not be opened. Try again in a minute.");
 }
 
 async function webhook(request: Request, env: Env, world: World): Promise<Response> {
@@ -311,63 +274,78 @@ async function webhook(request: Request, env: Env, world: World): Promise<Respon
 
 // ---------- signing in and the account ----------
 
-async function signIn(request: Request, env: Env, world: World, kind: Kind): Promise<Response> {
-  // The browser's sign-in sets a cookie, so it must come from our own page. The app's has no page.
-  if (kind === "web" && !fromOwnPage(request, env)) return sorry(403, "Start from the sign-in page.");
+/**
+ * Trades a mailed code for the app's token. An address seen for the first time gets its account
+ * here, not yet paid: the app then opens the payment page for it.
+ */
+async function signIn(request: Request, env: Env, world: World): Promise<Response> {
   const body = await readJson(request, SMALL_BODY);
   const email = cleanEmail(body?.email);
   if (!email) return sorry(400, "Enter an email address.");
   if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
   if (!(await codeIsRight(env, email, body?.code, world.now))) return sorry(403, WRONG_CODE);
-  const user = await userByEmail(env, email);
-  if (!user) return sorry(403, WRONG_CODE);
-  const token = await makeToken(env.SECRET, kind, user.id, user.token_version, seconds(world.now));
-  if (kind === "web") return json(200, { signedIn: true }, { "Set-Cookie": cookie(token, TOKEN_SECONDS) });
+  let user = await userByEmail(env, email);
+  if (!user) {
+    const id = crypto.randomUUID();
+    await run(env, "INSERT INTO users (id, email, paid) VALUES (?, ?, 0)", id, email);
+    user = await userById(env, id);
+    if (!user) return sorry(500, "Something went wrong on our side.");
+  }
+  const token = await makeToken(env.SECRET, user.id, user.token_version, seconds(world.now));
   return json(200, { token, email: user.email, paid: user.paid === 1 });
 }
 
-const limitsOf = (env: Env) => ({ daily: setting(env.DAILY_TOKENS, 1_500_000), weekly: setting(env.WEEKLY_TOKENS, 5_000_000) });
+/** What a running subscription is for and when it renews, as the app shows it. */
+function planOf(user: User): { plan: "ai" | "plus" | null; period: "month" | "year" | null; renews: string | null } {
+  if (user.paid !== 1 || !isOffer(user.plan)) return { plan: null, period: null, renews: null };
+  const [plan, period] = user.plan.split("-") as ["ai" | "plus", "month" | "year"];
+  return { plan, period, renews: user.renews };
+}
+
+/**
+ * How much an account may use in a day and in a week. OpenWren AI Plus has PLUS_TIMES as much of
+ * both: with only the week raised, the day's limit would keep it out of reach.
+ */
+function limitsOf(env: Env, user: User) {
+  const times = user.plan?.startsWith("plus-") ? setting(env.PLUS_TIMES, 5) : 1;
+  return { daily: setting(env.DAILY_TOKENS, 1_500_000) * times, weekly: setting(env.WEEKLY_TOKENS, 5_000_000) * times };
+}
 
 async function account(request: Request, env: Env, world: World): Promise<Response> {
-  const user = (await signedIn(request, env, world.now, "web")) ?? (await signedIn(request, env, world.now, "app"));
+  let user = await signedIn(request, env, world.now);
   if (!user) return sorry(401, "Sign in first.");
+  // While the app waits for a payment it asks with ?check=1 now and then: Polar is read directly, in case its webhook is late.
+  if (!user.paid && new URL(request.url).searchParams.get("check") === "1") {
+    await refresh(env, world, user.id);
+    user = (await userById(env, user.id)) ?? user;
+  }
   const today = utcDay(world.now);
   const usage = await usageOf(env, user.id, today);
-  const limits = limitsOf(env);
-  return json(200, { email: user.email, paid: user.paid === 1, trialEnds: user.paid === 1 ? user.trial_end : null, usedToday: used(usage, today).today, usedThisWeek: used(usage, today).week, dailyLimit: limits.daily, weeklyLimit: limits.weekly });
+  const limits = limitsOf(env, user);
+  return json(200, { email: user.email, paid: user.paid === 1, trialEnds: user.paid === 1 ? user.trial_end : null, ...planOf(user), usedToday: used(usage, today).today, usedThisWeek: used(usage, today).week, dailyLimit: limits.daily, weeklyLimit: limits.weekly });
 }
 
-/** The signed-in browser account for a route that changes something, or the refusal to send instead. */
-async function fromBrowser(request: Request, env: Env, world: World): Promise<User | Response> {
-  if (!fromOwnPage(request, env)) return sorry(403, "This request did not come from the account page.");
-  return (await signedIn(request, env, world.now, "web")) ?? sorry(401, "Sign in first.");
-}
-
+/** A link into Polar's own pages for the signed-in customer, already signed in there: card, invoices, cancel. */
 async function portal(request: Request, env: Env, world: World): Promise<Response> {
-  const user = await fromBrowser(request, env, world);
-  if (user instanceof Response) return user;
+  const user = await signedIn(request, env, world.now);
+  if (!user) return sorry(401, "Sign in first.");
+  if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
   const url = await portalUrl(polarOf(env, world), user.id);
   return url ? json(200, { url }) : sorry(502, "The billing page could not be opened. Try again in a minute.");
 }
 
-async function signOut(request: Request, env: Env, world: World, everywhere: boolean): Promise<Response> {
-  if (!fromOwnPage(request, env)) return sorry(403, "This request did not come from the account page.");
-  if (everywhere) {
-    const user = await signedIn(request, env, world.now, "web");
-    if (!user) return sorry(401, "Sign in first.");
-    // Every token, in every browser and in the mail app, was signed with the old number.
-    await run(env, "UPDATE users SET token_version = token_version + 1 WHERE id = ?", user.id);
-  }
-  return json(200, { signedOut: true }, { "Set-Cookie": cookie("", 0) });
+async function signOutEverywhere(request: Request, env: Env, world: World): Promise<Response> {
+  const user = await signedIn(request, env, world.now);
+  if (!user) return sorry(401, "Sign in first.");
+  // Every token, on every computer, was signed with the old number.
+  await run(env, "UPDATE users SET token_version = token_version + 1 WHERE id = ?", user.id);
+  return json(200, { signedOut: true });
 }
 
 async function deleteAccount(request: Request, env: Env, world: World): Promise<Response> {
-  const user = await fromBrowser(request, env, world);
-  if (user instanceof Response) return user;
-  const body = await readJson(request, SMALL_BODY);
+  const user = await signedIn(request, env, world.now);
+  if (!user) return sorry(401, "Sign in first.");
   if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
-  // A cookie alone is not enough to delete an account: it needs a code mailed just now.
-  if (!(await codeIsRight(env, user.email, body?.code, world.now))) return sorry(403, WRONG_CODE);
   // First end the subscription, so nobody is charged for an account that is gone. If that cannot be done, nothing is deleted.
   const polar = polarOf(env, world);
   const state = await customerState(polar, user.id);
@@ -377,36 +355,43 @@ async function deleteAccount(request: Request, env: Env, world: World): Promise<
   await run(env, "DELETE FROM usage WHERE user_id = ?", user.id);
   await run(env, "DELETE FROM codes WHERE email = ?", user.email);
   await run(env, "DELETE FROM users WHERE id = ?", user.id);
-  return json(200, { deleted: true }, { "Set-Cookie": cookie("", 0) });
+  return json(200, { deleted: true });
 }
 
 // ---------- the model ----------
 
 async function model(request: Request, env: Env, world: World, where: "eu" | "us"): Promise<Response> {
-  const user = await signedIn(request, env, world.now, "app");
+  const user = await signedIn(request, env, world.now);
   if (!user) return refused(401, "Sign in to OpenWren AI again.");
   if (!user.paid) return refused(402, "This account has no running subscription.");
   if (!(await env.MODEL.limit({ key: user.id })).success) return refused(429, "Too many requests at once. Wait a minute and try again.");
   const today = utcDay(world.now);
-  const until = blockedUntil(await usageOf(env, user.id, today), today, limitsOf(env));
+  const until = blockedUntil(await usageOf(env, user.id, today), today, limitsOf(env, user));
   if (until) return refused(429, `This account has reached its usage limit. It can be used again on ${until} (UTC).`);
   const body = await readJson(request, MODEL_BODY);
-  const asked = body && toConverse(body, setting(env.MAX_OUTPUT_TOKENS, 2048));
+  const asked = body && readChat(body, setting(env.MAX_OUTPUT_TOKENS, 2048));
   if (!asked) return refused(400, "The request could not be read, or it is too long.");
-  const [region, profile] = where === "eu" ? [env.REGION_EU, env.MODEL_EU] : [env.REGION_US, env.MODEL_US];
-  const result = onThisComputer(env) && env.DEV_MODEL_URL ? await localModel(world.fetch, env.DEV_MODEL_URL, env.DEV_MODEL_NAME ?? "local", asked) : await converse(awsOf(env, world), region, profile, asked);
-  // Bedrock's own error text is never passed on: it could quote the request.
+  // Refused before anything is sent: a prompt past 100,000 tokens is billed at several times the price.
+  if (promptBytes(asked) > PROMPT_BYTES) return refused(413, "This is too much text for one request. Select less, or ask about a shorter conversation.");
+  const local = onThisComputer(env) && !!env.DEV_MODEL_URL;
+  const result = local
+    ? await ask({ url: env.DEV_MODEL_URL!, key: "", name: env.DEV_MODEL_NAME ?? "local", fetch: world.fetch }, asked, false)
+    : await ask({ url: where === "eu" ? env.MODEL_URL_EU : env.MODEL_URL_US, key: env.OPENROUTER_KEY, name: env.MODEL_NAME, fetch: world.fetch }, asked, true);
+  // The model service's own error text is never passed on: it could quote the request.
   if (!result.ok) return result.status === 429 || result.status === 503 ? refused(503, "The model is busy. Try again in a moment.") : refused(502, "The model could not be reached.");
-  const answer = fromConverse(result.json);
+  const answer = readAnswer(result.json, asked);
   if (!answer) return refused(502, "The model's answer could not be read.");
+  // Thinking is switched off in every request. If the model thought anyway, the log says so: a number only, never text.
+  const thought = Number((result.json as { usage?: { completion_tokens_details?: { reasoning_tokens?: unknown } } } | null)?.usage?.completion_tokens_details?.reasoning_tokens ?? 0);
+  console.log(thought > 0 ? `the model thought although asked not to: ${thought} tokens` : "the model answered without thinking");
   await run(
     env,
     "INSERT INTO usage (day, user_id, tokens) VALUES (?, ?, ?) ON CONFLICT (day, user_id) DO UPDATE SET tokens = tokens + excluded.tokens",
     today,
     user.id,
-    answer.inputTokens + answer.outputTokens,
+    weighed(answer, setting(env.OUTPUT_WEIGHT, 5)),
   );
-  return json(200, toOpenAi(answer, profile, seconds(world.now)));
+  return json(200, toOpenAi(answer, env.MODEL_NAME, seconds(world.now)));
 }
 
 // ---------- routes ----------
@@ -414,16 +399,12 @@ async function model(request: Request, env: Env, world: World, where: "eu" | "us
 type Route = (request: Request, env: Env, world: World) => Promise<Response>;
 
 const ROUTES: Record<string, Route> = {
-  "GET /api/config": async (_request, env) => json(200, { turnstileSiteKey: env.TURNSTILE_SITE_KEY }),
   "POST /api/code": sendCode,
+  "POST /api/token": signIn,
   "POST /api/checkout": checkout,
-  "POST /api/handover": handover,
-  "POST /api/sign-in": (request, env, world) => signIn(request, env, world, "web"),
-  "POST /api/token": (request, env, world) => signIn(request, env, world, "app"),
-  "POST /api/sign-out": (request, env, world) => signOut(request, env, world, false),
-  "POST /api/sign-out-everywhere": (request, env, world) => signOut(request, env, world, true),
   "GET /api/account": account,
   "POST /api/portal": portal,
+  "POST /api/sign-out-everywhere": signOutEverywhere,
   "POST /api/delete": deleteAccount,
   "POST /webhooks/polar": webhook,
   "POST /eu/v1/chat/completions": (request, env, world) => model(request, env, world, "eu"),

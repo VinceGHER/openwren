@@ -17,7 +17,7 @@ enabled = false
 enabled = false
 invocation_logs = false
 
-# The pages. A request that matches no file reaches the Worker.
+# The few static pages (what it is, privacy, terms, "all set"). A request that matches no file reaches the Worker.
 [assets]
 directory = "public"
 html_handling = "auto-trailing-slash"
@@ -31,7 +31,7 @@ database_name = "openwren-ai"
 database_id = "REPLACE-WITH-THE-DATABASE-ID"
 migrations_dir = "migrations"
 
-# Requests per address: asking for a code, checking one, finishing a checkout.
+# Requests per network address: asking for a code, checking one, opening the payment or billing page.
 [[ratelimits]]
 name = "BY_IP"
 namespace_id = "2001"
@@ -43,35 +43,47 @@ name = "MODEL"
 namespace_id = "2002"
 simple = { limit = 30, period = 60 }
 
+# The code mails. This binding can send from the one address only.
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["no-reply@openwren.app"]
+
 [vars]
-# This service's own address; cookie-carrying requests must come from it.
+# This service's own address; Polar sends a customer back to its /done page.
 ORIGIN = "https://ai.openwren.app"
 # Polar. The sandbox is https://sandbox-api.polar.sh
 POLAR_API = "https://api.polar.sh"
-POLAR_PRODUCT = "REPLACE-WITH-THE-PRODUCT-ID"
-# The model, by where it runs. The ids are Bedrock inference profiles: the
-# "eu." one keeps a request inside the EU, the "us." one inside the US.
-# Check both against the list in the Bedrock console before deploying.
-REGION_EU = "eu-central-1"
-MODEL_EU = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
-REGION_US = "us-east-1"
-MODEL_US = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-# The longest answer, and the tokens (input plus output) one account may use.
+# The four products: OpenWren AI ($9 a month, $99 a year) and OpenWren AI Plus ($20 a
+# month, $199 a year), each with a 3-day trial. A plan whose id is not filled
+# in cannot be bought.
+POLAR_AI_MONTH = "REPLACE-WITH-THE-PRODUCT-ID"
+POLAR_AI_YEAR = "REPLACE-WITH-THE-PRODUCT-ID"
+POLAR_PLUS_MONTH = "REPLACE-WITH-THE-PRODUCT-ID"
+POLAR_PLUS_YEAR = "REPLACE-WITH-THE-PRODUCT-ID"
+# The model, at OpenRouter's regional addresses: a request sent to the "eu."
+# one is handled inside Europe, one sent to the "us." one inside the US, and a
+# request that cannot be served there fails. They need OpenRouter's Business plan.
+MODEL_URL_EU = "https://eu.openrouter.ai/api/v1"
+MODEL_URL_US = "https://us.openrouter.ai/api/v1"
+MODEL_NAME = "anthropic/claude-haiku-5.5"
+# The longest answer, and what one account may use. Usage is counted in input
+# tokens: an output token counts OUTPUT_WEIGHT times, the model's output price
+# divided by its input price, so the limits follow cost whatever the mix.
 MAX_OUTPUT_TOKENS = "2048"
 DAILY_TOKENS = "1500000"
 WEEKLY_TOKENS = "5000000"
-# Sign-in codes are mailed through Amazon SES in this region, from this address.
-MAIL_REGION = "eu-central-1"
-MAIL_FROM = "OpenWren AI <no-reply@openwren.app>"
-# Turnstile's public key, shown on the sign-up page.
-TURNSTILE_SITE_KEY = "REPLACE-WITH-THE-SITE-KEY"
+OUTPUT_WEIGHT = "5"
+# OpenWren AI Plus has this many times the daily and weekly limits.
+PLUS_TIMES = "5"
+# Sign-in codes are mailed through Cloudflare Email Sending, from this address.
+# Its domain must be onboarded under Email Service, Email Sending.
+MAIL_FROM = "no-reply@openwren.app"
 
 # Secrets, set with `wrangler secret put` and never written in this file:
 #   SECRET             signs tokens and codes; 32 random bytes or more
 #   POLAR_TOKEN        Polar organisation access token
 #   POLAR_WEBHOOK_SECRET
-#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY   may only invoke the two models and send from MAIL_FROM
-#   TURNSTILE_SECRET
+#   OPENROUTER_KEY     an OpenRouter API key with a spending limit; zero retention is also enforced in its account
 
 [[routes]]
 pattern = "ai.openwren.app"
@@ -114,20 +126,28 @@ name = "MODEL"
 namespace_id = "3002"
 simple = { limit = 30, period = 60 }
 
+[[env.staging.send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["no-reply@openwren.app"]
+
 [env.staging.vars]
 ORIGIN = "https://ai-staging.openwren.app"
 POLAR_API = "https://sandbox-api.polar.sh"
-POLAR_PRODUCT = "3f0ebcc9-5d8b-427e-be06-6976231a2bae"
-REGION_EU = "eu-central-1"
-MODEL_EU = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
-REGION_US = "us-east-1"
-MODEL_US = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+# The four products in Polar's sandbox.
+POLAR_AI_MONTH = "3f0ebcc9-5d8b-427e-be06-6976231a2bae"
+POLAR_AI_YEAR = "3dca0018-e21d-4344-91e5-4bf2fb51d535"
+POLAR_PLUS_MONTH = "402d1a25-4ff4-49cf-94ea-c1fec426873e"
+POLAR_PLUS_YEAR = "6803674f-ed4e-4398-8bc0-0f67d6831cf1"
+MODEL_URL_EU = "https://eu.openrouter.ai/api/v1"
+MODEL_URL_US = "https://us.openrouter.ai/api/v1"
+MODEL_NAME = "anthropic/claude-haiku-5.5"
 MAX_OUTPUT_TOKENS = "2048"
 DAILY_TOKENS = "1500000"
 WEEKLY_TOKENS = "5000000"
-MAIL_REGION = "eu-central-1"
-MAIL_FROM = "OpenWren AI <no-reply@openwren.app>"
-TURNSTILE_SITE_KEY = "0x4AAAAAAGgJAH5HJtRz30sB"
+OUTPUT_WEIGHT = "5"
+# OpenWren AI Plus has this many times the daily and weekly limits.
+PLUS_TIMES = "5"
+MAIL_FROM = "no-reply@openwren.app"
 
 [[env.staging.routes]]
 pattern = "ai-staging.openwren.app"

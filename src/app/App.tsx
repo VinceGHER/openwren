@@ -165,6 +165,45 @@ function WhatsNewDialog() {
     return () => window.removeEventListener("keydown", onKey);
   }, [news, dismiss]);
   if (!news) return null;
+  const shown = news.highlight;
+  // Someone who already has OpenWren AI is not sent to its offer.
+  const offered = shown?.action === "ai-welcome" && !useStore.getState().settings.ai_account;
+  if (shown) {
+    return (
+      <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/30 p-6" onMouseDown={(e) => e.target === e.currentTarget && dismiss()}>
+        <div role="dialog" aria-modal="true" aria-labelledby="whats-new-title" className="flex max-h-full w-[640px] max-w-full flex-col overflow-hidden rounded-[14px] border border-edge bg-card shadow-xl">
+          <img src={shown.film} alt={shown.filmSays} className="block aspect-[16/10] w-full flex-none border-b border-edge bg-canvas object-cover" />
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-4">
+            <p className="text-[13px] text-ink3">New in OpenWren {news.version}</p>
+            <h2 id="whats-new-title" className="mt-0.5 text-[20px] font-semibold text-ink">
+              {shown.title}
+            </h2>
+            <p className="selectable mt-2 text-ink2">{shown.text}</p>
+          </div>
+          <div className="flex flex-none items-center gap-3 border-t border-edge px-6 py-3">
+            <button type="button" className="text-brand hover:underline" onClick={() => void backend.openLink(`${REPOSITORY}/blob/main/CHANGELOG.md`)}>
+              See all changes
+            </button>
+            <Button className="ml-auto" autoFocus={!offered} onClick={dismiss}>
+              {offered ? "Not now" : "Got it"}
+            </Button>
+            {offered && (
+              <Button
+                variant="primary"
+                autoFocus
+                onClick={() => {
+                  dismiss();
+                  useStore.getState().setWelcome(true, "ai");
+                }}
+              >
+                {shown.button}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/30 p-6" onMouseDown={(e) => e.target === e.currentTarget && dismiss()}>
       <div role="dialog" aria-modal="true" aria-labelledby="whats-new-title" className="flex max-h-full w-[520px] max-w-full flex-col overflow-hidden rounded-[14px] border border-edge bg-card shadow-xl">

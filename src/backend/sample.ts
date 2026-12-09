@@ -264,6 +264,9 @@ let defaults: SignatureDefaults[] = [
 ];
 let rules: Rule[] = [{ id: 1, name: "Train deals to Archive", enabled: true, fromContains: "trainline", subjectContains: "", action: "move", target: "Archive" }];
 const settings = new Map<string, string>();
+/** "?film": OpenWren AI is on and paid for, and its answers read like real ones. For scripts/whats-new-film.mjs, which records the film shown after an update. */
+const film = typeof location !== "undefined" && location.search.includes("film");
+if (film) for (const [key, value] of Object.entries({ ai_consent: "yes", ai_provider: "openwren", ai_region: "eu", ai_account: "katy@gmail.com", ai_token: "set", ai_preview: "off", ai_memory: "off" })) settings.set(key, value);
 
 // The preview has no model. Requests are answered with fixed text, so every AI screen can be looked at.
 const aiSent: AiSent[] = [];
@@ -271,6 +274,9 @@ const aiSummaries = new Map<number, AiAnswer>();
 const contactNotes = new Map<string, string[]>([["laurence@contoso.example", ["Handles expenses and refunds", "Likes short mails, one request each"]]]);
 /** When the preview last "mailed" a sign-in code. */
 let aiCodeAsked = 0;
+/** When the preview's account counts as paid (Unix ms); 0 before the payment page was opened. */
+let aiPaidFrom = film ? 1 : 0;
+let aiBought: { plan: "ai" | "plus"; period: "month" | "year" } = { plan: "ai", period: "month" };
 const aiHost = () => {
   if (settings.get("ai_provider") === "openwren") return `ai.openwren.app (${(settings.get("ai_region") ?? "eu").toUpperCase()})`;
   try {
@@ -307,6 +313,11 @@ const aiCanned: Record<AiRequestInput["kind"], string> = {
   rewrite: "This is the sample rewrite of the selected text.",
   ask: "This is a sample answer, since the browser preview has no model. The first message found says the most [1], and a second one adds to it [2].",
 };
+if (film) {
+  aiCanned.summary = "Mona sent the draft announcement for next week’s event. She would like any changes before Friday.";
+  aiCanned.rewrite = "The draft reads well. No changes from me.";
+  aiCanned.reply = "Hi Mona,\n\nThanks for the draft. It reads well and I have no changes, so it can go out as it is.\n\nBest,\nKaty";
+}
 const outbox = new Map<number, ReturnType<typeof setTimeout>>();
 let nextLocal = 100;
 let drafts: LocalDraft[] = [];
@@ -578,9 +589,26 @@ export const sampleBackend: Backend = {
   },
   // The preview "finds" a code a few seconds after one was asked for.
   aiCodeFromInbox: async () => (aiCodeAsked && Date.now() - aiCodeAsked > 4000 ? "482913" : null),
-  aiTakeHandover: async () => null,
-  onAiHandover: () => () => {},
-  aiAccount: async () => (settings.has("ai_token") ? { email: settings.get("ai_account") ?? "you@example.org", paid: true, trialEnds: new Date(Date.now() + 2 * 86_400_000).toISOString(), usedToday: 412_000, usedThisWeek: 1_362_000, dailyLimit: 1_500_000, weeklyLimit: 5_000_000 } : null),
+  // The preview's card is "in" a few seconds after the payment page was asked for.
+  aiCheckout: async (plan, period) => {
+    if (aiPaidFrom) return null;
+    aiBought = { plan, period };
+    aiPaidFrom = Date.now() + 6000;
+    return "https://example.org/pay";
+  },
+  aiPortal: async () => "https://example.org/billing",
+  aiSignOutEverywhere: async () => {
+    settings.delete("ai_token");
+  },
+  aiDeleteAccount: async () => {
+    settings.delete("ai_token");
+    aiPaidFrom = 0;
+  },
+  aiAccount: async () => {
+    if (!settings.has("ai_token")) return null;
+    const paid = aiPaidFrom > 0 && Date.now() >= aiPaidFrom;
+    return { email: settings.get("ai_account") ?? "you@example.org", paid, trialEnds: paid ? new Date(aiPaidFrom + 3 * 86_400_000).toISOString() : null, plan: paid ? aiBought.plan : null, period: paid ? aiBought.period : null, renews: paid ? new Date(aiPaidFrom + 3 * 86_400_000).toISOString() : null, usedToday: 412_000, usedThisWeek: 1_362_000, dailyLimit: 1_500_000, weeklyLimit: 5_000_000 };
+  },
   aiPlan: async (question) => {
     const id = aiSent.length + 1;
     aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: "search", subject: question, host: aiHost(), result: "sent", reason: "" }, text: `The question: ${question}` });
@@ -595,12 +623,17 @@ export const sampleBackend: Backend = {
     const { subject, text: built, held, sources = [] } = aiPrepare(request);
     const text = edited ?? built;
     const id = aiSent.length + 1;
-    aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: request.kind, subject, host: held ? "" : aiHost(), result: held ? "held" : "sent", reason: held ?? "" }, text: held ? "" : text });
+    aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: request.kind, subject, host: held ? "" : aiHost(), result: held ? "held" : "sent", reason: held ?? "", tookMs: held ? null : 600 }, text: held ? "" : text });
     if (held) return { text: "", subject: null, requestId: id, held, sources: [] };
     await new Promise((done) => setTimeout(done, 600)); // long enough to see the waiting state
     const [first, ...rest] = aiCanned[request.kind].split("\n\n");
-    const answer: AiAnswer = request.kind === "draft" ? { text: rest.join("\n\n"), subject: first.replace("Subject: ", ""), requestId: id, held: null, sources: [] } : { text: aiCanned[request.kind], subject: null, requestId: id, held: null, sources };
+    const answer: AiAnswer = request.kind === "draft" ? { text: rest.join("\n\n"), subject: first.replace("Subject: ", ""), requestId: id, held: null, sources: [], tookMs: 600 } : { text: aiCanned[request.kind], subject: null, requestId: id, held: null, sources, tookMs: 600 };
     if (request.kind === "summary") aiSummaries.set(request.messageId, answer);
+    // The preview "learns" one thing about you from the first draft, so the memory can be seen at work.
+    if ((request.kind === "draft" || request.kind === "reply") && settings.get("ai_memory") !== "off" && !contactNotes.has("you")) {
+      contactNotes.set("you", ["Keeps mails short and signs off with first name only"]);
+      answer.remembered = [{ about: "you", note: "Keeps mails short and signs off with first name only" }];
+    }
     return answer;
   },
   aiSummary: async (messageId) => aiSummaries.get(messageId) ?? null,

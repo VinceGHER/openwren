@@ -99,12 +99,12 @@ export function useSignature(accountId: number, isReply: boolean, saved: number 
 }
 
 /** The signature menu in the editor's toolbar. */
-export function SignatureSelect({ signatures, value, onChange }: { signatures: SavedSignature[]; value: number | null; onChange: (id: number | null) => void }) {
+export function SignatureSelect({ signatures, value, onChange, compact }: { signatures: SavedSignature[]; value: number | null; onChange: (id: number | null) => void; compact?: boolean }) {
   return (
-    <label className="flex items-center gap-1 text-[13px] text-ink2">
+    <label className="flex min-w-0 items-center gap-1 text-[13px] text-ink2" title="Signature">
       <IconSignature size={16} />
       <span className="sr-only">Signature</span>
-      <select value={value ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)} className="bg-transparent text-ink outline-none" aria-label="Signature">
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)} className={`bg-transparent text-ink outline-none ${compact ? "max-w-[130px] truncate" : ""}`} aria-label="Signature">
         <option value="">No signature</option>
         {signatures.map((s) => (
           <option key={s.id} value={s.id}>
@@ -116,11 +116,11 @@ export function SignatureSelect({ signatures, value, onChange }: { signatures: S
   );
 }
 
-/** "Attach" in the editor's toolbar. */
-export function AttachButton({ onClick }: { onClick: () => void }) {
+/** "Attach" in the editor's toolbar. In the narrow reply box it is the paperclip alone, so the toolbar stays on one line. */
+export function AttachButton({ onClick, compact }: { onClick: () => void; compact?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[13px] text-ink2 hover:bg-hover">
-      <IconPaperclip size={16} /> Attach
+    <button type="button" onClick={onClick} title="Attach a file" aria-label="Attach a file" className="flex flex-none items-center gap-1 rounded-md px-1.5 py-1 text-[13px] text-ink2 hover:bg-hover">
+      <IconPaperclip size={16} /> {!compact && "Attach"}
     </button>
   );
 }

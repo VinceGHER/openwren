@@ -13,7 +13,7 @@ import type { SettingsPage } from "../store";
 import type { Rule, SavedSignature } from "../types";
 import { statusText } from "./FolderPane";
 import { imageSenders } from "./HtmlBody";
-import { AiSettings } from "./ai/AiSettings";
+import { AiSettings, AiSwitch } from "./ai/AiSettings";
 
 const pages: [SettingsPage, string, typeof IconBell][] = [
   ["accounts", "Accounts", IconUserCircle],
@@ -1089,6 +1089,7 @@ export function Settings() {
         <div className="min-w-0 flex-1 overflow-y-auto px-6 py-4">
           <div className="mb-3 flex items-center">
             <h2 className="text-base font-semibold">{pages.find((p) => p[0] === page)?.[1]}</h2>
+            {page === "ai" && <AiSwitch />}
             <IconButton label="Close settings" className="ml-auto" onClick={close}>
               <IconX size={20} />
             </IconButton>

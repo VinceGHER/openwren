@@ -340,6 +340,10 @@ pub struct AiRequest {
     pub result: String,
     /// Why it was held back.
     pub reason: String,
+    /// How long the model took to answer, in milliseconds. None when nothing was sent.
+    pub took_ms: Option<i64>,
+    /// The model that answered, when the user chose it; empty for OpenWren AI, where the service does.
+    pub model: String,
 }
 
 /// What the user wrote down about one address, for drafts and summaries to take into account.

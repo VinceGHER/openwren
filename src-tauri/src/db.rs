@@ -1029,16 +1029,16 @@ const AI_REQUESTS_KEPT: i64 = 30 * 86_400;
 pub fn log_ai_request(conn: &Connection, now: i64, request: &AiRequest, sent_text: &str) -> Result<i64> {
     conn.execute("DELETE FROM ai_requests WHERE at < ?1", [now - AI_REQUESTS_KEPT])?;
     conn.execute(
-        "INSERT INTO ai_requests (at, kind, subject, host, result, reason, sent_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![now, request.kind, request.subject, request.host, request.result, request.reason, sent_text],
+        "INSERT INTO ai_requests (at, kind, subject, host, result, reason, sent_text, took_ms, model) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![now, request.kind, request.subject, request.host, request.result, request.reason, sent_text, request.took_ms, request.model],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
 /// The latest requests, newest first, without their text.
 pub fn ai_requests(conn: &Connection, limit: u32) -> Result<Vec<AiRequest>> {
-    let mut stmt = conn.prepare("SELECT id, at, kind, subject, host, result, reason FROM ai_requests ORDER BY at DESC, id DESC LIMIT ?1")?;
-    let rows = stmt.query_map([limit], |r| Ok(AiRequest { id: r.get(0)?, at: r.get(1)?, kind: r.get(2)?, subject: r.get(3)?, host: r.get(4)?, result: r.get(5)?, reason: r.get(6)? }))?;
+    let mut stmt = conn.prepare("SELECT id, at, kind, subject, host, result, reason, took_ms, model FROM ai_requests ORDER BY at DESC, id DESC LIMIT ?1")?;
+    let rows = stmt.query_map([limit], |r| Ok(AiRequest { id: r.get(0)?, at: r.get(1)?, kind: r.get(2)?, subject: r.get(3)?, host: r.get(4)?, result: r.get(5)?, reason: r.get(6)?, took_ms: r.get(7)?, model: r.get(8)? }))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1050,8 +1050,8 @@ pub fn ai_request_counts(conn: &Connection) -> Result<(i64, i64)> {
 /// One request with the exact text that left this computer. None once it is older than 30 days.
 pub fn ai_request_text(conn: &Connection, id: i64) -> Result<Option<(AiRequest, String)>> {
     Ok(conn
-        .query_row("SELECT id, at, kind, subject, host, result, reason, sent_text FROM ai_requests WHERE id = ?1", [id], |r| {
-            Ok((AiRequest { id: r.get(0)?, at: r.get(1)?, kind: r.get(2)?, subject: r.get(3)?, host: r.get(4)?, result: r.get(5)?, reason: r.get(6)? }, r.get(7)?))
+        .query_row("SELECT id, at, kind, subject, host, result, reason, took_ms, model, sent_text FROM ai_requests WHERE id = ?1", [id], |r| {
+            Ok((AiRequest { id: r.get(0)?, at: r.get(1)?, kind: r.get(2)?, subject: r.get(3)?, host: r.get(4)?, result: r.get(5)?, reason: r.get(6)?, took_ms: r.get(7)?, model: r.get(8)? }, r.get(9)?))
         })
         .optional()?)
 }

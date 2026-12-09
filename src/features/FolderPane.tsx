@@ -1,4 +1,5 @@
 import {
+  IconSparkles,
   IconArrowUpCircle,
   IconAlertCircle,
   IconArchive,
@@ -18,8 +19,11 @@ import {
 } from "@tabler/icons-react";
 import { createContext, useContext, useEffect, useState } from "react";
 import logo from "../../src-tauri/icons/128x128.png";
+import { backend } from "../backend";
 import { Button, ContextMenu } from "../components/ui";
+import { trialDaysLeft } from "../lib/ai";
 import { ALL_INBOXES, allInboxes, useStore } from "../store";
+import { planPrice } from "./ai/plans";
 import { DRAG_TYPE } from "./MessageList";
 import type { Folder, FolderRole, Progress } from "../types";
 
@@ -161,6 +165,47 @@ function UpdateNotice() {
   );
 }
 
+/**
+ * Shown the day before an OpenWren AI trial turns into a paid subscription, so the first payment
+ * is no surprise. Opens Settings, AI, where "Manage billing" cancels; once opened it stays away.
+ */
+function TrialNotice() {
+  const settings = useStore((s) => s.settings);
+  const setSetting = useStore((s) => s.setSetting);
+  const setDialog = useStore((s) => s.setDialog);
+  const chosen = useContext(Chosen);
+  const [ends, setEnds] = useState<string | null>(null);
+  /** What the first payment will be, such as "$99 a year". */
+  const [price, setPrice] = useState("");
+  const watching = settings.ai_consent === "yes" && settings.ai_provider === "openwren" && !!settings.ai_account;
+  useEffect(() => {
+    if (!watching) return setEnds(null);
+    const ask = () =>
+      void backend
+        .aiAccount()
+        .then((account) => {
+          setEnds(account?.paid ? (account.trialEnds ?? null) : null);
+          setPrice(account?.plan && account.period ? planPrice(account.plan, account.period) : "");
+        })
+        .catch(() => {});
+    ask();
+    const timer = setInterval(ask, 6 * 60 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [watching]);
+  if (!ends || trialDaysLeft(ends, new Date()) !== 1 || settings.ai_trial_notice === ends) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => (void setSetting("ai_trial_notice", ends), setDialog("settings", "ai"), chosen())}
+      title="Your OpenWren AI trial ends within a day. Then your plan is charged. Cancel before then, under Manage billing, and nothing is charged."
+      className="mt-1 flex w-full flex-none items-start gap-2 rounded-lg bg-brand/10 px-2.5 py-2 text-left text-xs font-medium text-brand hover:bg-brand/15"
+    >
+      <IconSparkles size={16} stroke={1.8} className="mt-px flex-none" />
+      <span>AI trial ends tomorrow, then {price || "it is charged"}</span>
+    </button>
+  );
+}
+
 /** The line at the bottom of the sidebar: what sync is doing. Clicking it shows every account's state. */
 function SyncStatus() {
   const syncNow = useStore((s) => s.syncNow);
@@ -257,8 +302,8 @@ function RefreshButton() {
   const syncNow = useStore((s) => s.syncNow);
   const busy = useStore((s) => Object.values(s.progress).some((p) => p.phase !== "idle" && p.phase !== "error"));
   return (
-    <button type="button" aria-label="Check for new mail" title="Check for new mail (F9)" onClick={syncNow} className="ml-auto rounded-lg p-1.5 text-ink3 hover:bg-hover hover:text-ink">
-      <IconRefresh size={18} stroke={1.6} className={busy ? "animate-spin" : ""} />
+    <button type="button" aria-label="Check for new mail" title="Check for new mail (F9)" onClick={syncNow} className="rounded-lg p-1 text-ink3 hover:bg-hover hover:text-ink">
+      <IconRefresh size={18} stroke={1.6} className={busy ? "animate-spin [animation-direction:reverse]" : ""} />
     </button>
   );
 }
@@ -274,13 +319,16 @@ export function FolderPane({ width, onChoose = () => {} }: { width: number; onCh
   return (
     <Chosen.Provider value={onChoose}>
     <nav className="flex flex-none flex-col bg-card px-2.5 pt-3.5 pb-2" style={{ width }} aria-label="Folders">
-      <div className="mb-3 flex flex-none items-center gap-2 pr-0.5 pl-2">
-        <img src={logo} alt="" className="size-[22px]" />
-        <span className="truncate text-[17px] text-ink">OpenWren</span>
-        <RefreshButton />
-        <button type="button" aria-label="Settings" title="Settings" onClick={() => (setDialog("settings"), onChoose())} className="rounded-lg p-1.5 text-ink3 hover:bg-hover hover:text-ink">
-          <IconSettings size={18} stroke={1.6} />
-        </button>
+      {/* The name is never cut short: the two buttons are kept tight so it fits beside them at the pane's usual width. */}
+      <div className="mb-3 flex flex-none items-center gap-1.5 pl-1.5">
+        <img src={logo} alt="" className="size-[22px] flex-none" />
+        <span className="flex-none text-base text-ink">OpenWren</span>
+        <div className="ml-auto flex min-w-0 flex-none items-center">
+          <RefreshButton />
+          <button type="button" aria-label="Settings" title="Settings" onClick={() => (setDialog("settings"), onChoose())} className="rounded-lg p-1 text-ink3 hover:bg-hover hover:text-ink">
+            <IconSettings size={18} stroke={1.6} />
+          </button>
+        </div>
       </div>
       <button type="button" onClick={() => (compose(), onChoose())} className="mb-3 flex h-10 w-full flex-none items-center justify-center gap-2 rounded-[10px] bg-soft text-brand hover:brightness-[0.97]">
         <IconPencil size={18} stroke={1.6} />
@@ -303,6 +351,7 @@ export function FolderPane({ width, onChoose = () => {} }: { width: number; onCh
       )}
       </div>
       <UpdateNotice />
+      <TrialNotice />
       <SyncStatus />
     </nav>
     </Chosen.Provider>

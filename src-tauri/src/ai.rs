@@ -29,6 +29,16 @@ const OPENWREN_AI: &str = "https://ai.openwren.app";
 /// A long conversation is cut to its latest messages, and each message to this many characters.
 const MESSAGES_SENT: usize = 8;
 const CHARS_PER_MESSAGE: usize = 4000;
+/// The same limit in bytes, for scripts that take several bytes a letter. OpenWren AI refuses a
+/// request over 72,000 bytes, and eight messages of this size, with the mail being written and
+/// the memory, stay under that.
+const BYTES_PER_MESSAGE: usize = 6000;
+
+/// The start of a text, within both a number of letters and a number of bytes.
+fn clip(text: &str, chars: usize, bytes: usize) -> String {
+    let mut size = 0;
+    text.chars().take(chars).take_while(|c| { size += c.len_utf8(); size <= bytes }).collect()
+}
 /// A question is answered from this many messages at most, each cut to this many characters.
 const MESSAGES_ASKED: usize = 6;
 const CHARS_PER_SOURCE: usize = 1500;
@@ -65,7 +75,18 @@ pub enum Request {
         signed: bool,
     },
     /// Selected text, changed as the instruction says.
-    Rewrite { text: String, instruction: String },
+    Rewrite {
+        text: String,
+        instruction: String,
+        /// The whole mail being written, so the model knows what the selected part belongs to.
+        #[serde(default)]
+        context: String,
+        /// The message this mail answers, when it is a reply: its conversation goes along as for a draft, under the same rules.
+        #[serde(default)]
+        message_id: Option<i64>,
+        #[serde(default)]
+        warned: bool,
+    },
     /// A question, answered from the mail on this computer that matches it best.
     Ask {
         question: String,
@@ -134,6 +155,9 @@ pub struct Config {
     /// Set when requests go to OpenWren AI instead of a server the user entered:
     /// where its model runs, "eu" or "us".
     pub ours: Option<String>,
+    /// For the user's own server: ask the model to answer without thinking first, in the way
+    /// OpenRouter takes it. Off unless chosen, since another server may refuse the field.
+    pub no_thinking: bool,
 }
 
 /// OpenWren AI's address. `OPENWREN_AI_URL` points a development build at a test copy of the service.
@@ -146,13 +170,14 @@ impl Config {
         let setting = |key: &str| -> Result<String> { Ok(db::get_setting(conn, key)?.unwrap_or_default().trim().to_string()) };
         let on = setting("ai_consent")? == "yes";
         if setting("ai_provider")? != "openwren" {
-            return Ok(Config { server: setting("ai_server")?, model: setting("ai_model")?, on, ours: None });
+            return Ok(Config { server: setting("ai_server")?, model: setting("ai_model")?, on, ours: None, no_thinking: setting("ai_thinking")? == "off" });
         }
         let region = if setting("ai_region")? == "us" { "us" } else { "eu" };
         // Without a sign-in there is no server to send to, so the features count as not set up.
         let server = if setting("ai_account")?.is_empty() { String::new() } else { format!("{}/{region}/v1", service_base()) };
         // The service chooses the model itself; the name only fills the field the format requires.
-        Ok(Config { server, model: "openwren-ai".into(), on, ours: Some(region.into()) })
+        // Nor does the app say how it should think: the service decides that too.
+        Ok(Config { server, model: "openwren-ai".into(), on, ours: Some(region.into()), no_thinking: false })
     }
 
     pub fn complete(&self) -> bool {
@@ -160,6 +185,11 @@ impl Config {
     }
 
     /// The server's name, as shown to the user wherever a request went.
+    /// The model as the list of requests names it: the user's own choice, or nothing for OpenWren AI, where the service chooses.
+    pub fn listed_model(&self) -> String {
+        if self.ours.is_some() { String::new() } else { self.model.clone() }
+    }
+
     pub fn host(&self) -> String {
         let host = reqwest::Url::parse(&self.server).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
         match &self.ours {
@@ -202,12 +232,25 @@ pub struct Prepared {
     summary_of: Option<i64>,
     /// The messages an answer is drawn from, in the order they are numbered.
     sources: Vec<MessageSummary>,
+    /// Set for a reply or a new mail: the answer is JSON, and may hold things to remember.
+    written: Option<Written>,
+}
+
+/// How the answer to a reply or a new mail is read.
+#[derive(Default)]
+struct Written {
+    /// True when the model was asked what to remember (the memory is switched on).
+    learns: bool,
+    /// The address a note "about the recipient" belongs to: the one person written to.
+    recipient: Option<String>,
 }
 
 impl Prepared {
-    /// Exactly what leaves this computer: the instruction, then the masked text.
+    /// What is kept for "See what was sent": the masked text of the request, which is everything
+    /// in it that comes from the user's mail. The instruction that goes with it is fixed text of
+    /// the app and holds no mail, so it is left out.
     pub fn sent_text(&self) -> String {
-        format!("{}\n\n{}", self.system, self.user)
+        self.user.clone()
     }
 
     /// Send `edited` in place of the text that was built: what the user made of it in the
@@ -221,7 +264,13 @@ fn never_send(conn: &Connection) -> Result<Vec<Never>> {
     Ok(db::get_setting(conn, "ai_never_send")?.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
 }
 
-/// What the user wrote down about the people in a request, as text to add to it. Empty when
+/// The key under which what is remembered about the user themself is kept, among the addresses.
+pub const ABOUT_YOU: &str = "you";
+/// Notes kept per person, and how long one may be: memory is a few short facts, not a file.
+const NOTES_KEPT: usize = 30;
+const NOTE_CHARS: usize = 160;
+
+/// What is remembered about the people in a request, as text to add to it. Empty when
 /// there is nothing. `people` are (the name to call them by, their address).
 fn notes_on(conn: &Connection, people: &[(String, String)]) -> Result<String> {
     let mut text = String::new();
@@ -233,17 +282,38 @@ fn notes_on(conn: &Connection, people: &[(String, String)]) -> Result<String> {
         }
         let notes = db::contact_notes(conn, &address)?;
         if !notes.is_empty() {
-            text.push_str(&format!("\n\nWhat the reader of this mail wrote down about {name}:\n{}", notes.iter().map(|note| format!("- {note}")).collect::<Vec<_>>().join("\n")));
+            text.push_str(&format!("\n\nRemembered about {name}:\n{}", notes.iter().map(|note| format!("- {note}")).collect::<Vec<_>>().join("\n")));
         }
         seen.push(address);
     }
     Ok(text)
 }
 
+/// What is remembered about the writer, for a text written in their name. Empty when there is nothing.
+fn notes_on_writer(conn: &Connection) -> Result<String> {
+    let notes = db::contact_notes(conn, ABOUT_YOU)?;
+    Ok(if notes.is_empty() { String::new() } else { format!("\n\nRemembered about the writer:\n{}", notes.iter().map(|note| format!("- {note}")).collect::<Vec<_>>().join("\n")) })
+}
+
+/// The last sentences of the instruction for a reply or a new mail: answer as JSON, and, when
+/// the memory is on, say what is worth remembering. One request does both, so remembering costs no second one.
+fn answer_as_json(subject: bool, learns: bool) -> String {
+    let fields = if subject { "\"subject\" (a short subject line), \"text\" (the text of the mail)" } else { "\"text\" (the text of the reply)" };
+    let memory = if learns {
+        " and \"remember\": a list, usually empty, of at most two objects {\"about\": \"writer\" or \"recipient\", \"note\": one short sentence}. Put there only a lasting fact that the writer's note reveals and that will help write later mails: how the writer likes to write, or who the recipient is to the writer. Word a note without naming whom it is about, such as \"Handles expenses\". Never what this one mail is about, and nothing that is already remembered. Also \"forget\": a list, usually empty, of objects in the same form, each naming one note given to you as remembered, copied word for word, that the writer's note shows to be no longer true"
+    } else {
+        ""
+    };
+    format!("Answer with one JSON object and nothing else, with {fields}{memory}.")
+}
+
 /// How a text ends. With a signature below it, a name at the end would stand there twice.
-fn ending(signed: bool) -> &'static str {
+fn ending(signed: bool, name: &str) -> &'static str {
     if signed {
         "a closing phrase without a name, since the writer's signature follows"
+    } else if name.trim().is_empty() {
+        // An account without a name: a model asked to sign would make one up, such as "[WRITER_NAME]".
+        "a closing phrase without a name, since the writer's name is not known"
     } else {
         "a sign-off with the writer's name"
     }
@@ -282,7 +352,7 @@ fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Re
             left_out += 1;
             continue;
         }
-        let text: String = guard::trim(&detail.plain).chars().take(CHARS_PER_MESSAGE).collect();
+        let text = clip(&guard::trim(&detail.plain), CHARS_PER_MESSAGE, BYTES_PER_MESSAGE);
         if text.is_empty() && message == id {
             return Ok(Err((m.subject.clone(), "The text of this message is not on this computer yet.".into())));
         }
@@ -306,7 +376,9 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
     // Every name the mailbox knows is hidden, with the names of the people in the request.
     let mut mask = Mask::default();
     mask.add_names(db::known_names(conn)?);
-    let held = |kind, subject: String, reason: String| Prepared { kind, subject, system: String::new(), user: String::new(), mask: Mask::default(), held: Some(reason), summary_of: None, sources: Vec::new() };
+    let held = |kind, subject: String, reason: String| Prepared { kind, subject, system: String::new(), user: String::new(), mask: Mask::default(), held: Some(reason), summary_of: None, sources: Vec::new(), written: None };
+    // The memory is on unless the user switched it off. Off, nothing new is remembered; what is there is still used.
+    let learns = db::get_setting(conn, "ai_memory")?.as_deref() != Some("off");
     let name_of = |account_id: i64| -> Result<String> { Ok(db::list_accounts(conn)?.into_iter().find(|a| a.id == account_id).map(|a| a.display_name).unwrap_or_default()) };
     Ok(match request {
         Request::Summary { message_id, warned } => match conversation(conn, *message_id, *warned, &mut mask)? {
@@ -320,23 +392,28 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                 held: None,
                 summary_of: Some(*message_id),
                 sources: Vec::new(),
+                written: None,
             },
         },
         Request::Reply { message_id, note, warned, signed } => match conversation(conn, *message_id, *warned, &mut mask)? {
             Err((subject, reason)) => held("reply", subject, reason),
             Ok((subject, text)) => {
                 let account: i64 = conn.query_row("SELECT account_id FROM messages WHERE id = ?1", [message_id], |r| r.get(0))?;
-                let name = mask.hide(&name_of(account)?);
+                let own = name_of(account)?;
+                let name = mask.hide(&own);
                 let note = mask.hide(note.trim());
+                let about_writer = mask.hide(&notes_on_writer(conn)?);
+                let recipient: String = conn.query_row("SELECT from_address FROM messages WHERE id = ?1", [message_id], |r| r.get(0))?;
                 Prepared {
                     kind: "reply",
                     subject,
-                    system: format!("You write a reply to the last message of an email conversation, for the person who received it, from that person's short note. Write only the text of the reply: a greeting, what the note says, and {}. No subject line. Write in the language of the conversation and keep it short. {ABOUT_THE_MAIL}", ending(*signed)),
-                    user: format!("The writer's name: {name}\nThe writer's note: {note}\n\nThe conversation:\n\n{text}"),
+                    system: format!("You write a reply to the last message of an email conversation, for the person who received it, from that person's short note. The text of the reply is a greeting, what the note says, and {}. Write in the language of the conversation and keep it short. {ABOUT_THE_MAIL} {}", ending(*signed, &own), answer_as_json(false, learns)),
+                    user: format!("The writer's name: {name}\nThe writer's note: {note}{about_writer}\n\nThe conversation:\n\n{text}"),
                     mask,
                     held: None,
                     summary_of: None,
                     sources: Vec::new(),
+                    written: Some(Written { learns, recipient: Some(recipient.trim().to_lowercase()).filter(|address| address.contains('@')) }),
                 }
             }
         },
@@ -346,29 +423,44 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
             mask.add_names([to]);
             mask.add_regions(to.split(|c: char| c.is_whitespace() || "<>,;\"".contains(c)).filter(|word| word.contains('@')));
             let people: Vec<(String, String)> = to.split(|c: char| c.is_whitespace() || "<>,;\"".contains(c)).filter(|word| word.contains('@')).map(|address| (address.to_string(), address.to_string())).collect();
-            let user = mask.hide(&format!("The writer's name: {name}\nTo: {}\nThe writer's note: {}{}", to.trim(), note.trim(), notes_on(conn, &people)?));
+            let user = mask.hide(&format!("The writer's name: {name}\nTo: {}\nThe writer's note: {}{}{}", to.trim(), note.trim(), notes_on_writer(conn)?, notes_on(conn, &people)?));
+            // A note about "the recipient" has an owner only when the mail goes to one person.
+            let recipient = if people.len() == 1 { Some(people[0].1.trim().to_lowercase()) } else { None };
             Prepared {
                 kind: "draft",
                 subject: note.trim().chars().take(80).collect(),
-                system: format!("You write a new email from the writer's short note. The first line of your answer is \"Subject: \" followed by a short subject. Then an empty line, then the text of the mail: a greeting, what the note says, and {}. Write in the language of the note and keep it short. {ABOUT_THE_MAIL}", ending(*signed)),
+                system: format!("You write a new email from the writer's short note. The text of the mail is a greeting, what the note says, and {}. Write in the language of the note and keep it short. {ABOUT_THE_MAIL} {}", ending(*signed, &name), answer_as_json(true, learns)),
                 user,
                 mask,
                 held: None,
                 summary_of: None,
                 sources: Vec::new(),
+                written: Some(Written { learns, recipient }),
             }
         }
-        Request::Rewrite { text, instruction } => {
-            let user = mask.hide(&format!("The instruction: {}\n\nThe text:\n\n{}", instruction.trim(), text.trim()));
+        Request::Rewrite { text, instruction, context, message_id, warned } => {
+            // The conversation a reply answers gives the model the same view as for a draft. When
+            // the rules hold that message back, the rewrite goes without it and is not held itself.
+            let answered = match message_id {
+                Some(id) => conversation(conn, *id, *warned, &mut mask)?.ok().map(|(_, text)| text),
+                None => None,
+            };
+            let whole = clip(context.trim(), 2 * CHARS_PER_MESSAGE, 2 * BYTES_PER_MESSAGE);
+            let mail = if whole.is_empty() { String::new() } else { format!("\n\nThe whole mail being written, for context only:\n\n{whole}") };
+            let mut user = mask.hide(&format!("The instruction: {}{mail}\n\nThe part to change:\n\n{}", instruction.trim(), text.trim()));
+            if let Some(conversation) = answered {
+                user.push_str(&format!("\n\nThe conversation this mail answers, for context only:\n\n{conversation}"));
+            }
             Prepared {
                 kind: "rewrite",
                 subject: instruction.trim().chars().take(80).collect(),
-                system: format!("You change a piece of an email as the instruction says, and answer with the changed text only. Keep its language and its meaning. {ABOUT_THE_MAIL}"),
+                system: format!("You change one part of an email as the instruction says. Answer with one JSON object and nothing else: {{\"text\": the part as it should read after the change}}. Give the changed part only, nothing of the rest of the mail, and no explanation. When the instruction asks to delete or remove the part, \"text\" is an empty string. The whole mail, and the conversation it answers when there is one, are given only so you understand the part. Unless the instruction says otherwise, keep the part's language and its meaning. {ABOUT_THE_MAIL}"),
                 user,
                 mask,
                 held: None,
                 summary_of: None,
                 sources: Vec::new(),
+                written: None,
             }
         }
         Request::Ask { question, plan } => {
@@ -422,6 +514,7 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                 held: None,
                 summary_of: None,
                 sources,
+                written: None,
             }
         }
     })
@@ -447,10 +540,14 @@ fn keywords(question: &str) -> Vec<String> {
 pub async fn chat(config: &Config, key: Option<&str>, system: &str, user: &str) -> Result<String> {
     let url = endpoint(&config.server)?;
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(120)).user_agent("OpenWren").redirect(reqwest::redirect::Policy::none()).build()?;
-    let mut request = client.post(url).json(&serde_json::json!({
+    let mut body = serde_json::json!({
         "model": config.model,
         "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }],
-    }));
+    });
+    if config.no_thinking {
+        body["reasoning"] = serde_json::json!({ "enabled": false });
+    }
+    let mut request = client.post(url).json(&body);
     if let Some(key) = key.filter(|key| !key.is_empty()) {
         request = request.bearer_auth(key);
     }
@@ -534,10 +631,10 @@ fn service_refusal(status: u16, json: &serde_json::Value) -> Error {
     Error(if said.is_empty() { format!("OpenWren AI answered {status}.") } else { said })
 }
 
-/// Ask the service to mail a sign-in code. It answers the same for an address without an account.
+/// Ask the service to mail a code to an address: for a first sign-in it proves the address, later it signs in.
 #[tauri::command]
 pub async fn ai_send_code(email: String) -> Result<()> {
-    let (status, json) = service(reqwest::Method::POST, "/api/code", None, Some(serde_json::json!({ "email": email.trim(), "purpose": "sign-in" }))).await?;
+    let (status, json) = service(reqwest::Method::POST, "/api/code", None, Some(serde_json::json!({ "email": email.trim() }))).await?;
     if status == 200 { Ok(()) } else { Err(service_refusal(status, &json)) }
 }
 
@@ -567,6 +664,15 @@ pub struct Account {
     /// When the free trial ends, while one is running.
     #[serde(default)]
     trial_ends: Option<String>,
+    /// What the running subscription is for: "ai" or "plus".
+    #[serde(default)]
+    plan: Option<String>,
+    /// How it is paid: by the "month" or by the "year".
+    #[serde(default)]
+    period: Option<String>,
+    /// When it renews, or ends if it was cancelled.
+    #[serde(default)]
+    renews: Option<String>,
     used_today: u64,
     used_this_week: u64,
     daily_limit: u64,
@@ -579,55 +685,69 @@ fn code_in_subject(subject: &str) -> Option<String> {
     (code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) && rest == "is your OpenWren AI code").then(|| code.to_string())
 }
 
-/// The sign-in code the service mailed in the last 10 minutes, if that mail has reached one of
-/// the inboxes here. The user is offered it; nothing is used without their click.
+/// The code in a mail from the service that is dated `since` (Unix seconds) or later, if that
+/// mail has reached one of the inboxes here. The interface asks while it waits for a code it
+/// has just requested, so the user need not copy it over.
 #[tauri::command]
-pub fn ai_code_from_inbox(state: State<'_, AppState>) -> Result<Option<String>> {
-    let subjects = db::recent_subjects_from(&db::lock(&state.db), CODE_SENDER, crate::now() - 600)?;
+pub fn ai_code_from_inbox(state: State<'_, AppState>, since: i64) -> Result<Option<String>> {
+    let subjects = db::recent_subjects_from(&db::lock(&state.db), CODE_SENDER, since.max(crate::now() - 600))?;
     Ok(subjects.iter().find_map(|subject| code_in_subject(subject)))
 }
 
-/// A sign-in handed over by the service's welcome page, through a link such as
-/// `openwren://ai/sign-in?email=ada@example.org&code=482913`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Handover {
-    email: String,
-    code: String,
+/// The service's answer to a request that needs the sign-in, or an error that says to sign in again.
+async fn signed(method: reqwest::Method, path: &str) -> Result<serde_json::Value> {
+    let Some(token) = secret(TOKEN_ENTRY).await? else { return Err(Error("Sign in to OpenWren AI first.".into())) };
+    let (status, json) = service(method, path, Some(&token), Some(serde_json::json!({}))).await?;
+    if status == 200 { Ok(json) } else { Err(service_refusal(status, &json)) }
 }
 
-/// The handover waiting for the interface to pick up. Any web page can make such a link, so it
-/// is never acted on here: the interface shows the address and asks before signing in.
-static HANDOVER: std::sync::Mutex<Option<Handover>> = std::sync::Mutex::new(None);
-
-fn read_link(link: &str) -> Option<Handover> {
-    let url = reqwest::Url::parse(link).ok()?;
-    if url.scheme() != "openwren" || url.host_str() != Some("ai") || url.path() != "/sign-in" {
-        return None;
-    }
-    let value = |name: &str| url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
-    let (email, code) = (value("email")?, value("code")?);
-    let plausible = email.len() <= 254 && email.contains('@') && !email.chars().any(|c| c.is_control() || c.is_whitespace());
-    (plausible && code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())).then_some(Handover { email, code })
-}
-
-/// Keep the handover among the words the app was started with, if there is one. True when there was.
-pub fn take_link(args: &[String]) -> bool {
-    let Some(handover) = args.iter().find_map(|arg| read_link(arg)) else { return false };
-    *HANDOVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handover);
-    true
-}
-
-/// The waiting handover, once.
+/// The address of Polar's payment page for this account (the card, then the free days), to open
+/// in the browser. `plan` is "ai" or "plus" and `period` is "month" or "year": the service
+/// refuses anything else. None when the account already has a running subscription.
 #[tauri::command]
-pub fn ai_take_handover() -> Option<Handover> {
-    HANDOVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
+pub async fn ai_checkout(plan: String, period: String) -> Result<Option<String>> {
+    let Some(token) = secret(TOKEN_ENTRY).await? else { return Err(Error("Sign in to OpenWren AI first.".into())) };
+    let (status, json) = service(reqwest::Method::POST, "/api/checkout", Some(&token), Some(serde_json::json!({ "plan": plan, "period": period }))).await?;
+    if status != 200 {
+        return Err(service_refusal(status, &json));
+    }
+    if json["paid"] == true {
+        return Ok(None);
+    }
+    web_address(&json).map(Some)
+}
+
+/// The address of Polar's billing pages for this account, already signed in there: card, invoices, cancel.
+#[tauri::command]
+pub async fn ai_portal() -> Result<String> {
+    web_address(&signed(reqwest::Method::POST, "/api/portal").await?)
+}
+
+/// The `url` in one of the service's answers, when it is an https address. Nothing else is handed to the browser.
+fn web_address(json: &serde_json::Value) -> Result<String> {
+    json["url"].as_str().filter(|url| url.starts_with("https://")).map(str::to_string).ok_or_else(|| Error("OpenWren AI's answer could not be read.".into()))
+}
+
+/// End the sign-in on every computer, this one included.
+#[tauri::command]
+pub async fn ai_sign_out_everywhere() -> Result<()> {
+    signed(reqwest::Method::POST, "/api/sign-out-everywhere").await?;
+    keep_secret(TOKEN_ENTRY, String::new()).await
+}
+
+/// Delete the account at the service, which first ends its subscription, and sign out here.
+#[tauri::command]
+pub async fn ai_delete_account() -> Result<()> {
+    signed(reqwest::Method::POST, "/api/delete").await?;
+    keep_secret(TOKEN_ENTRY, String::new()).await
 }
 
 /// The account at the service, or None when this computer is not signed in (any more).
+/// With `check`, the service first asks Polar how an unpaid account stands: used while waiting for a payment.
 #[tauri::command]
-pub async fn ai_account() -> Result<Option<Account>> {
+pub async fn ai_account(check: bool) -> Result<Option<Account>> {
     let Some(token) = secret(TOKEN_ENTRY).await? else { return Ok(None) };
-    let (status, json) = service(reqwest::Method::GET, "/api/account", Some(&token), None).await?;
+    let (status, json) = service(reqwest::Method::GET, if check { "/api/account?check=1" } else { "/api/account" }, Some(&token), None).await?;
     match status {
         200 => Ok(Some(serde_json::from_value(json).map_err(|_| Error("OpenWren AI's answer could not be read.".into()))?)),
         401 | 403 => Ok(None),
@@ -708,9 +828,9 @@ pub async fn ai_plan(state: State<'_, AppState>, question: String) -> Result<Sea
     }
     let system = format!("You turn a question about a person's mailbox into a search. Answer with JSON only, in this form: {{\"words\": [], \"from\": \"\", \"after\": \"\", \"before\": \"\"}}. \"words\": up to 8 single words likely to stand in the mail that answers the question, including synonyms and the same words in other languages the mail may be written in. \"from\": the sender, only if the question names one. \"after\" and \"before\": days as YYYY-MM-DD, only if the question names a time. {ABOUT_THE_MAIL}");
     let user = mask.hide(&format!("Today is {}.\nThe question: {}", chrono::Local::now().format("%Y-%m-%d"), question.trim()));
-    let answer = chat(&config, config.key().await?.as_deref(), &system, &user).await?;
-    let listed = AiRequest { kind: "search".into(), subject: question.trim().chars().take(120).collect(), host: config.host(), result: "sent".into(), ..Default::default() };
-    db::log_ai_request(&db::lock(&state.db), crate::now(), &listed, &format!("{system}\n\n{user}"))?;
+    let (answer, took_ms) = timed(chat(&config, config.key().await?.as_deref(), &system, &user)).await?;
+    let listed = AiRequest { kind: "search".into(), subject: question.trim().chars().take(120).collect(), host: config.host(), result: "sent".into(), took_ms: Some(took_ms), model: config.listed_model(), ..Default::default() };
+    db::log_ai_request(&db::lock(&state.db), crate::now(), &listed, &user)?;
     Ok(read_plan(&mask.show(&answer)))
 }
 
@@ -735,9 +855,114 @@ pub struct Answer {
     held: Option<String>,
     /// The messages an answer is drawn from; "[1]" in the text is the first of them.
     sources: Vec<MessageSummary>,
+    /// What was added to the memory with this answer, so the user sees it and can take it back.
+    remembered: Vec<Remembered>,
+    /// What was dropped from the memory with this answer, because the user's note showed it to be no longer true.
+    forgotten: Vec<Remembered>,
+    /// How long the model took to answer, in milliseconds. None when nothing was sent now.
+    took_ms: Option<i64>,
 }
 
-/// A draft answers "Subject: …", an empty line, then the text.
+/// Runs a request to the model and says how long the answer took to arrive, in milliseconds.
+async fn timed<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<(T, i64)> {
+    let started = std::time::Instant::now();
+    let answer = work.await?;
+    Ok((answer, started.elapsed().as_millis() as i64))
+}
+
+/// One note added to the memory: whom it is about (an address, or `ABOUT_YOU`) and what it says.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Remembered {
+    about: String,
+    note: String,
+}
+
+/// A written mail as the model answers it: JSON with the text, a subject for a new mail, and
+/// what to remember as (whom it is about, the note). A model that answers with plain text
+/// instead, as small ones do, is read the old way and remembers nothing.
+fn read_written(answer: &str) -> (Option<String>, String, Vec<(String, String)>, Vec<(String, String)>) {
+    #[derive(Deserialize)]
+    struct Note {
+        #[serde(default)]
+        about: String,
+        #[serde(default)]
+        note: String,
+    }
+    #[derive(Deserialize)]
+    struct Mail {
+        #[serde(default)]
+        subject: Option<String>,
+        text: String,
+        #[serde(default)]
+        remember: Vec<Note>,
+        #[serde(default)]
+        forget: Vec<Note>,
+    }
+    let pairs = |notes: Vec<Note>| notes.into_iter().map(|n| (n.about, n.note)).collect();
+    let inside = answer.find('{').zip(answer.rfind('}')).filter(|(start, end)| start < end).map(|(start, end)| &answer[start..=end]);
+    match inside.and_then(|json| serde_json::from_str::<Mail>(json).ok()) {
+        Some(mail) if !mail.text.trim().is_empty() => (mail.subject.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()), mail.text.trim().to_string(), pairs(mail.remember), pairs(mail.forget)),
+        _ => {
+            let (subject, text) = split_subject(answer);
+            (subject, text, Vec::new(), Vec::new())
+        }
+    }
+}
+
+/// A rewritten part as the model answers it: JSON with the text, which is empty when the part
+/// is to be removed. A model that answers with the text alone is read as it is.
+fn read_rewrite(answer: &str) -> String {
+    #[derive(Deserialize)]
+    struct Part {
+        text: String,
+    }
+    let inside = answer.find('{').zip(answer.rfind('}')).filter(|(start, end)| start < end).map(|(start, end)| &answer[start..=end]);
+    match inside.and_then(|json| serde_json::from_str::<Part>(json).ok()) {
+        Some(part) => part.text.trim().to_string(),
+        None => answer.trim().to_string(),
+    }
+}
+
+/// Bring the memory in line with what the model said: first drop the notes it named as no
+/// longer true, then add the new ones. Returns what was added and what was dropped, so the user
+/// sees both and can take either back. At most two notes are added an answer, each one short
+/// sentence; a note that is already there is not added again. A note to drop must be one that is
+/// kept, word for word, so the model cannot remove anything it was not shown.
+fn remember(conn: &Connection, written: &Written, notes: Vec<(String, String)>, forget: Vec<(String, String)>) -> Result<(Vec<Remembered>, Vec<Remembered>)> {
+    let (mut added, mut dropped) = (Vec::new(), Vec::new());
+    if !written.learns {
+        return Ok((added, dropped));
+    }
+    let whose = |about: &str| match about.trim() {
+        "writer" => Some(ABOUT_YOU.to_string()),
+        "recipient" => written.recipient.clone(),
+        _ => None,
+    };
+    let plain = |note: &str| note.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (about, note) in forget.into_iter().take(4) {
+        let Some(about) = whose(&about) else { continue };
+        let mut kept = db::contact_notes(conn, &about)?;
+        if let Some(at) = kept.iter().position(|old| plain(old).eq_ignore_ascii_case(&plain(&note))) {
+            let note = kept.remove(at);
+            db::set_contact_notes(conn, &about, &kept)?;
+            dropped.push(Remembered { about, note });
+        }
+    }
+    for (about, note) in notes.into_iter().take(2) {
+        let note: String = plain(&note).chars().take(NOTE_CHARS).collect();
+        let Some(about) = whose(&about) else { continue };
+        let mut kept = db::contact_notes(conn, &about)?;
+        if note.is_empty() || kept.len() >= NOTES_KEPT || kept.iter().any(|old| old.eq_ignore_ascii_case(&note)) {
+            continue;
+        }
+        kept.push(note.clone());
+        db::set_contact_notes(conn, &about, &kept)?;
+        added.push(Remembered { about, note });
+    }
+    Ok((added, dropped))
+}
+
+/// A draft from a model that answers in plain text: "Subject: …", an empty line, then the text.
 fn split_subject(answer: &str) -> (Option<String>, String) {
     match answer.split_once('\n') {
         Some((first, rest)) if first.to_lowercase().starts_with("subject:") => (Some(first[8..].trim().to_string()), rest.trim().to_string()),
@@ -756,7 +981,7 @@ pub async fn ai_run(state: State<'_, AppState>, request: Request, edited: Option
         if let Some(reason) = &prepared.held {
             let listed = AiRequest { kind: prepared.kind.into(), subject: prepared.subject.clone(), result: "held".into(), reason: reason.clone(), ..Default::default() };
             let request_id = db::log_ai_request(&conn, now, &listed, "")?;
-            return Ok(Answer { text: String::new(), subject: None, request_id, held: Some(reason.clone()), sources: Vec::new() });
+            return Ok(Answer { text: String::new(), subject: None, request_id, held: Some(reason.clone()), sources: Vec::new(), remembered: Vec::new(), forgotten: Vec::new(), took_ms: None });
         }
         if let Some(edited) = &edited {
             if edited.trim().is_empty() {
@@ -769,22 +994,30 @@ pub async fn ai_run(state: State<'_, AppState>, request: Request, edited: Option
     if !config.complete() {
         return Err(Error("Switch the AI features on and choose a model in Settings, AI first.".into()));
     }
-    let answer = chat(&config, config.key().await?.as_deref(), &prepared.system, &prepared.user).await?;
-    let text = prepared.mask.show(&answer);
+    let (answer, took_ms) = timed(chat(&config, config.key().await?.as_deref(), &prepared.system, &prepared.user)).await?;
     let conn = db::lock(&state.db);
-    let listed = AiRequest { kind: prepared.kind.into(), subject: prepared.subject.clone(), host: config.host(), result: "sent".into(), ..Default::default() };
+    // A written mail is taken apart before the placeholders are put back, so a name with a quote in it cannot break the JSON.
+    let (subject, text, (remembered, forgotten)) = match &prepared.written {
+        Some(written) => {
+            let (subject, text, notes, forget) = read_written(&answer);
+            let shown = |notes: Vec<(String, String)>| notes.into_iter().map(|(about, note)| (about, prepared.mask.show(&note))).collect();
+            (subject.map(|s| prepared.mask.show(&s)), prepared.mask.show(&text), remember(&conn, written, shown(notes), shown(forget))?)
+        }
+        None if prepared.kind == "rewrite" => (None, prepared.mask.show(&read_rewrite(&answer)), (Vec::new(), Vec::new())),
+        None => (None, prepared.mask.show(&answer), (Vec::new(), Vec::new())),
+    };
+    let listed = AiRequest { kind: prepared.kind.into(), subject: prepared.subject.clone(), host: config.host(), result: "sent".into(), took_ms: Some(took_ms), model: config.listed_model(), ..Default::default() };
     let request_id = db::log_ai_request(&conn, now, &listed, &prepared.sent_text())?;
     if let Some(message) = prepared.summary_of {
         db::save_ai_summary(&conn, message, &text, request_id)?;
     }
-    let (subject, text) = if prepared.kind == "draft" { split_subject(&text) } else { (None, text) };
-    Ok(Answer { text, subject, request_id, held: None, sources: prepared.sources })
+    Ok(Answer { text, subject, request_id, held: None, sources: prepared.sources, remembered, forgotten, took_ms: Some(took_ms) })
 }
 
 /// The summary already made for a message, so opening it again sends nothing.
 #[tauri::command]
 pub fn ai_summary(state: State<'_, AppState>, message_id: i64) -> Result<Option<Answer>> {
-    Ok(db::ai_summary(&db::lock(&state.db), message_id)?.map(|(text, request_id)| Answer { text, subject: None, request_id, held: None, sources: Vec::new() }))
+    Ok(db::ai_summary(&db::lock(&state.db), message_id)?.map(|(text, request_id)| Answer { text, subject: None, request_id, held: None, sources: Vec::new(), remembered: Vec::new(), forgotten: Vec::new(), took_ms: None }))
 }
 
 #[derive(Serialize)]
@@ -810,22 +1043,22 @@ pub struct Sent {
     text: String,
 }
 
-/// Replace the notes on an address; with none, the address is forgotten.
+/// Replace what is remembered about an address, or about the user themself (`ABOUT_YOU`); with none, it is forgotten.
 #[tauri::command]
 pub fn set_contact_notes(state: State<'_, AppState>, address: String, notes: Vec<String>) -> Result<()> {
-    if !address.contains('@') {
+    if !address.contains('@') && address != ABOUT_YOU {
         return Err(Error("Choose a contact by their address.".into()));
     }
     db::set_contact_notes(&db::lock(&state.db), &address, &notes)
 }
 
-/// Every address the user wrote notes on.
+/// Everything in the memory: each address with its notes, and the user's own under `ABOUT_YOU`.
 #[tauri::command]
 pub fn contacts_with_notes(state: State<'_, AppState>) -> Result<Vec<ContactNotes>> {
     db::contacts_with_notes(&db::lock(&state.db))
 }
 
-/// One request with the exact text that left this computer.
+/// One request with the text of it that left this computer (without the app's fixed instruction).
 #[tauri::command]
 pub fn ai_request(state: State<'_, AppState>, id: i64) -> Result<Option<Sent>> {
     Ok(db::ai_request_text(&db::lock(&state.db), id)?.map(|(request, text)| Sent { request, text }))
@@ -877,7 +1110,8 @@ mod tests {
         let mut prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false }).unwrap();
         prepared.replace_text("  From: [NAME_1]\n\nSend the reports to [EMAIL_1] or to anna@other.example, says Laurence.  ");
         assert_eq!(prepared.user, "From: [NAME_1]\n\nSend the reports to [EMAIL_1] or to [EMAIL_2], says [NAME_1].");
-        assert!(prepared.sent_text().ends_with(&prepared.user) && prepared.sent_text().starts_with("You summarise"));
+        assert!(prepared.system.starts_with("You summarise"));
+        assert_eq!(prepared.sent_text(), prepared.user, "what is listed is the text of the request, without the fixed instruction");
         assert_eq!(prepared.mask.show("[EMAIL_1], [EMAIL_2]"), "reports@contoso.example, anna@other.example");
     }
 
@@ -970,8 +1204,8 @@ mod tests {
         let (conn, id) = mailbox();
         db::set_contact_notes(&conn, "laurence@contoso.example", &["Handles expenses".into(), "Reach him at l.g@contoso.example".into()]).unwrap();
         let reply = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
-        assert!(reply.user.contains("wrote down about [NAME_1]:\n- Handles expenses\n- Reach him at [EMAIL_"), "notes are masked like the rest: {}", reply.user);
-        assert_eq!(reply.user.matches("wrote down about").count(), 1, "one block for two messages of the same sender");
+        assert!(reply.user.contains("Remembered about [NAME_1]:\n- Handles expenses\n- Reach him at [EMAIL_"), "notes are masked like the rest: {}", reply.user);
+        assert_eq!(reply.user.matches("Remembered about [NAME").count(), 1, "one block for two messages of the same sender");
         let draft = prepare(&conn, &Request::Draft { account_id: 1, to: "Laurence <laurence@contoso.example>, mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
         assert!(draft.user.contains("- Handles expenses"));
         let other = prepare(&conn, &Request::Draft { account_id: 1, to: "mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
@@ -992,6 +1226,75 @@ mod tests {
     fn a_draft_answer_is_split_into_subject_and_text() {
         assert_eq!(split_subject("Subject: September receipts\n\nHi Laurence,\nThanks."), (Some("September receipts".into()), "Hi Laurence,\nThanks.".into()));
         assert_eq!(split_subject("Hi Laurence,\nThanks."), (None, "Hi Laurence,\nThanks.".into()));
+    }
+
+    #[test]
+    fn a_rewrite_carries_the_whole_mail_and_the_conversation_it_answers() {
+        let (conn, id) = mailbox();
+        let alone = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: String::new(), message_id: None, warned: false }).unwrap();
+        assert!(alone.user.ends_with("The part to change:\n\nsee you soon") && !alone.user.contains("for context only"), "{}", alone.user);
+        let reply = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: "Thanks for the report, see you soon".into(), message_id: Some(id), warned: false }).unwrap();
+        assert!(reply.user.contains("The whole mail being written, for context only:\n\nThanks for the report, see you soon\n\nThe part to change:\n\nsee you soon"), "{}", reply.user);
+        assert!(reply.user.contains("The conversation this mail answers, for context only:\n\nFrom: "), "{}", reply.user);
+        // A message the rules hold back is left out, and the rewrite still goes.
+        db::set_setting(&conn, "ai_never_send", r#"[{"kind":"domain","value":"contoso.example"}]"#).unwrap();
+        let held = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: "Thanks, see you soon".into(), message_id: Some(id), warned: false }).unwrap();
+        assert!(held.held.is_none() && !held.user.contains("The conversation this mail answers"), "{}", held.user);
+    }
+
+    #[test]
+    fn a_long_text_is_cut_by_letters_and_by_bytes() {
+        assert_eq!(clip("abcdef", 4, 100), "abcd");
+        assert_eq!(clip("漢字漢字", 10, 7), "漢字", "three bytes a letter: two fit in seven bytes, and none is cut in half");
+        assert_eq!(clip("short", 10, 100), "short");
+    }
+
+    #[test]
+    fn a_rewrite_is_read_from_json_and_may_be_empty_to_delete() {
+        assert_eq!(read_rewrite(r#"{"text": "See you soon."}"#), "See you soon.");
+        assert_eq!(read_rewrite("```json\n{\"text\": \"\"}\n```"), "", "an empty text removes the part");
+        assert_eq!(read_rewrite("See you soon."), "See you soon.", "a model that ignores the format is read as it is");
+    }
+
+    #[test]
+    fn a_written_mail_is_read_from_json_with_what_to_remember() {
+        let answer = r#"Here it is: {"subject": "September receipts", "text": "Hi Laurence,\n\nThanks.", "remember": [{"about": "recipient", "note": "Handles expenses"}]}"#;
+        assert_eq!(read_written(answer), (Some("September receipts".into()), "Hi Laurence,\n\nThanks.".into(), vec![("recipient".into(), "Handles expenses".into())], vec![]));
+        assert_eq!(read_written(r#"{"text": "Hi.", "forget": [{"about": "writer", "note": "Likes trains"}]}"#), (None, "Hi.".into(), vec![], vec![("writer".into(), "Likes trains".into())]));
+        // A model that ignores the format is read as before, and remembers nothing.
+        assert_eq!(read_written("Subject: Receipts\n\nHi Laurence,\nThanks."), (Some("Receipts".into()), "Hi Laurence,\nThanks.".into(), vec![], vec![]));
+        assert_eq!(read_written("Hi {name}, thanks."), (None, "Hi {name}, thanks.".into(), vec![], vec![]));
+    }
+
+    #[test]
+    fn what_a_draft_says_to_remember_is_kept_once_and_used_next_time() {
+        let (conn, id) = mailbox();
+        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        assert!(reply.system.contains("\"remember\""), "the memory is on unless switched off");
+        let written = reply.written.as_ref().unwrap();
+        let notes = || vec![("recipient".to_string(), "  Handles   expenses ".to_string()), ("writer".to_string(), "Signs off with Cheers".to_string()), ("writer".to_string(), "A third note".to_string())];
+        let (added, _) = remember(&conn, written, notes(), vec![]).unwrap();
+        assert_eq!(added, [Remembered { about: "laurence@contoso.example".into(), note: "Handles expenses".into() }, Remembered { about: ABOUT_YOU.into(), note: "Signs off with Cheers".into() }]);
+        assert!(remember(&conn, written, notes(), vec![]).unwrap().0.is_empty(), "nothing is added twice");
+        // A note the user's instruction shows to be untrue is dropped, when it is named word for word; anything else is left alone.
+        let (new, gone) = remember(&conn, written, vec![("recipient".into(), "Moved to sales".into())], vec![("recipient".into(), "handles  expenses".into()), ("recipient".into(), "Something never kept".into())]).unwrap();
+        assert_eq!((new.len(), gone), (1, vec![Remembered { about: "laurence@contoso.example".into(), note: "Handles expenses".into() }]));
+        assert_eq!(db::contact_notes(&conn, "laurence@contoso.example").unwrap(), ["Moved to sales"]);
+        remember(&conn, written, vec![("recipient".into(), "Handles expenses".into())], vec![("recipient".into(), "Moved to sales".into())]).unwrap();
+        // The next reply and the next new mail carry both.
+        let next = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        assert!(next.user.contains("Remembered about the writer:\n- Signs off with Cheers") && next.user.contains("- Handles expenses"), "{}", next.user);
+        let draft = prepare(&conn, &Request::Draft { account_id: 1, to: "mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
+        assert!(draft.user.contains("- Signs off with Cheers") && !draft.user.contains("Handles expenses"));
+        // To several people, a note about "the recipient" has no owner.
+        let several = prepare(&conn, &Request::Draft { account_id: 1, to: "mona@example.org, laurence@contoso.example".into(), note: "hello".into(), signed: false }).unwrap();
+        assert!(remember(&conn, several.written.as_ref().unwrap(), vec![("recipient".into(), "Likes tea".into())], vec![]).unwrap().0.is_empty());
+        // Switched off, the model is not asked and nothing is added; what is there is still used.
+        db::set_setting(&conn, "ai_memory", "off").unwrap();
+        let off = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        assert!(!off.system.contains("remember") && off.user.contains("- Handles expenses"));
+        let (new, gone) = remember(&conn, off.written.as_ref().unwrap(), vec![("writer".into(), "Another".into())], vec![("writer".into(), "Signs off with Cheers".into())]).unwrap();
+        assert!(new.is_empty() && gone.is_empty());
     }
 
     /// A server that answers one request with `status` and `body`, and hands back what it was sent.
@@ -1024,7 +1327,7 @@ mod tests {
     async fn chat_sends_the_key_the_model_and_both_texts_and_reads_the_answer() {
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         let (server, got) = serve_once("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":" A short summary. "}}]}"#).await;
-        let config = Config { server, model: "small-model".into(), on: true, ours: None };
+        let config = Config { server, model: "small-model".into(), on: true, ours: None, no_thinking: false };
         assert_eq!(chat(&config, Some("secret-key"), "Summarise.", "The mail.").await.unwrap(), "A short summary.");
         let request = got.await.unwrap();
         assert!(request.starts_with("POST /v1/chat/completions HTTP/1.1"));
@@ -1066,16 +1369,16 @@ mod tests {
         ai_send_code(email.clone()).await.unwrap();
         assert!(ai_sign_in(email.clone(), "000000".into()).await.is_err(), "a wrong code is refused");
         assert_eq!(ai_sign_in(email.clone(), "123456".into()).await.unwrap(), email);
-        let account = ai_account().await.unwrap().expect("signed in");
+        let account = ai_account(false).await.unwrap().expect("signed in");
         assert_eq!(account.email, email);
         assert!(account.paid);
         // The model route accepts the sign-in: without model credentials the service answers
         // that the model could not be reached, not that the sign-in is refused.
-        let config = Config { server: format!("{}/eu/v1", service_base()), model: "openwren-ai".into(), on: true, ours: Some("eu".into()) };
+        let config = Config { server: format!("{}/eu/v1", service_base()), model: "openwren-ai".into(), on: true, ours: Some("eu".into()), no_thinking: false };
         let error = chat(&config, config.key().await.unwrap().as_deref(), "s", "u").await.err().map(|e| e.0).unwrap_or_default();
         assert!(!error.contains("sign-in") && !error.contains("subscription"), "{error}");
         ai_sign_out().await.unwrap();
-        assert!(ai_account().await.unwrap().is_none());
+        assert!(ai_account(false).await.unwrap().is_none());
     }
 
     #[test]
@@ -1086,28 +1389,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_handover_link_is_read_strictly() {
-        let read = read_link("openwren://ai/sign-in?email=ada%40example.org&code=482913").unwrap();
-        assert_eq!(read, Handover { email: "ada@example.org".into(), code: "482913".into() });
-        for bad in [
-            "https://ai/sign-in?email=ada%40example.org&code=482913",
-            "openwren://other/sign-in?email=ada%40example.org&code=482913",
-            "openwren://ai/sign-out?email=ada%40example.org&code=482913",
-            "openwren://ai/sign-in?email=ada&code=482913",
-            "openwren://ai/sign-in?email=ada%40example.org&code=48291",
-            "openwren://ai/sign-in?email=ada%40example.org&code=abcdef",
-            "openwren://ai/sign-in?email=a%20b%40example.org&code=482913",
-            "--hidden",
-        ] {
-            assert_eq!(read_link(bad), None, "{bad}");
-        }
-    }
-
     #[tokio::test]
     async fn chat_gives_openwren_ai_its_own_sentences() {
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
-        let ours = |server| Config { server, model: "openwren-ai".into(), on: true, ours: Some("eu".into()) };
+        let ours = |server| Config { server, model: "openwren-ai".into(), on: true, ours: Some("eu".into()), no_thinking: false };
         let (server, _got) = serve_once("402 Payment Required", r#"{"error":{"message":"This account has no running subscription."}}"#).await;
         assert!(chat(&ours(server), Some("token"), "s", "u").await.unwrap_err().0.starts_with("Your OpenWren AI subscription is not running."));
         let (server, _got) = serve_once("429 Too Many Requests", r#"{"error":{"message":"This account has reached its usage limit. It can be used again on 2026-12-05 (UTC)."}}"#).await;
@@ -1120,7 +1405,7 @@ mod tests {
     async fn chat_says_what_the_server_refused() {
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         let (server, _got) = serve_once("401 Unauthorized", r#"{"error":{"message":"Incorrect API key provided."}}"#).await;
-        let error = chat(&Config { server, model: "m".into(), on: true, ours: None }, None, "s", "u").await.unwrap_err();
+        let error = chat(&Config { server, model: "m".into(), on: true, ours: None, no_thinking: false }, None, "s", "u").await.unwrap_err();
         assert_eq!(error.0, "The model server refused the key. It said: Incorrect API key provided.");
     }
 }

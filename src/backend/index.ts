@@ -4,7 +4,8 @@ import type {
   Account,
   AccountUpdate,
   AiAccount,
-  AiHandover,
+  AiPeriod,
+  AiPlan,
   AiAnswer,
   AiPreview,
   AiRequestInput,
@@ -166,19 +167,23 @@ export interface Backend {
   aiSetKey(key: string): Promise<void>;
   /** Sends one short question that holds no mail, to check the server, the key and the model. */
   aiTest(): Promise<string>;
-  /** OpenWren AI: mail a sign-in code to the address. */
+  /** OpenWren AI: mail a code to the address. It proves a new address and signs a known one in. */
   aiSendCode(email: string): Promise<void>;
-  /** OpenWren AI: sign in with the mailed code. Returns the account's address. */
+  /** OpenWren AI: sign in with the mailed code; a first sign-in creates the account. Returns the account's address. */
   aiSignIn(email: string, code: string): Promise<string>;
   aiSignOut(): Promise<void>;
-  /** OpenWren AI: the account, or null when this computer is not signed in. */
-  aiAccount(): Promise<AiAccount | null>;
-  /** OpenWren AI: the sign-in code mailed in the last 10 minutes, if that mail is in an inbox here. */
-  aiCodeFromInbox(): Promise<string | null>;
-  /** OpenWren AI: the sign-in handed over by a link from its welcome page, once. */
-  aiTakeHandover(): Promise<AiHandover | null>;
-  /** The app was opened with such a link while it was running. */
-  onAiHandover(listener: () => void): Unsubscribe;
+  /** OpenWren AI: the account, or null when this computer is not signed in. With `check`, an unpaid account is first looked up at Polar. */
+  aiAccount(check?: boolean): Promise<AiAccount | null>;
+  /** OpenWren AI: the code in a mail from the service dated `since` (Unix seconds) or later, if that mail is in an inbox here. */
+  aiCodeFromInbox(since: number): Promise<string | null>;
+  /** OpenWren AI: the address of Polar's payment page for this account, or null when it already has a running subscription. */
+  aiCheckout(plan: AiPlan, period: AiPeriod): Promise<string | null>;
+  /** OpenWren AI: the address of Polar's billing pages for this account, already signed in there. */
+  aiPortal(): Promise<string>;
+  /** OpenWren AI: end the sign-in on every computer, this one included. */
+  aiSignOutEverywhere(): Promise<void>;
+  /** OpenWren AI: delete the account, which first ends its subscription. */
+  aiDeleteAccount(): Promise<void>;
   /** Sends a question alone, without any mail, and returns what to search the mailbox for. */
   aiPlan(question: string): Promise<SearchPlan>;
   /** What a request would send. Sends nothing. */
@@ -284,10 +289,12 @@ const tauriBackend: Backend = {
   aiSendCode: (email) => invoke("ai_send_code", { email }),
   aiSignIn: (email, code) => invoke("ai_sign_in", { email, code }),
   aiSignOut: () => invoke("ai_sign_out"),
-  aiAccount: () => invoke("ai_account"),
-  aiCodeFromInbox: () => invoke("ai_code_from_inbox"),
-  aiTakeHandover: () => invoke("ai_take_handover"),
-  onAiHandover: (listener) => subscribe("ai-handover", listener),
+  aiAccount: (check = false) => invoke("ai_account", { check }),
+  aiCodeFromInbox: (since) => invoke("ai_code_from_inbox", { since }),
+  aiCheckout: (plan, period) => invoke("ai_checkout", { plan, period }),
+  aiPortal: () => invoke("ai_portal"),
+  aiSignOutEverywhere: () => invoke("ai_sign_out_everywhere"),
+  aiDeleteAccount: () => invoke("ai_delete_account"),
   aiPlan: (question) => invoke("ai_plan", { question }),
   aiPreview: (request) => invoke("ai_preview", { request }),
   aiRun: (request, edited) => invoke("ai_run", { request, edited: edited ?? null }),

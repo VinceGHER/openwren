@@ -253,7 +253,7 @@ export type AiRequestInput =
   | { kind: "summary"; messageId: number; warned: boolean }
   | { kind: "reply"; messageId: number; note: string; warned: boolean; signed: boolean }
   | { kind: "draft"; accountId: number; to: string; note: string; signed: boolean }
-  | { kind: "rewrite"; text: string; instruction: string }
+  | { kind: "rewrite"; text: string; instruction: string; /** The whole mail being written. */ context?: string; /** The message a reply answers, whose conversation goes along. */ messageId?: number; warned?: boolean }
   | { kind: "ask"; question: string; plan?: SearchPlan };
 
 export interface AiAnswer {
@@ -266,6 +266,12 @@ export interface AiAnswer {
   held: string | null;
   /** The messages an answer is drawn from; "[1]" in the text is the first of them. */
   sources: MessageSummary[];
+  /** What a written mail added to the memory: whom it is about (an address, or "you") and the note. */
+  remembered?: { about: string; note: string }[];
+  /** What a written mail dropped from the memory, because the note for it showed it to be no longer true. */
+  forgotten?: { about: string; note: string }[];
+  /** How long the model took to answer, in milliseconds. Empty when nothing was sent now. */
+  tookMs?: number | null;
 }
 
 /** What a request would send, before it is sent. */
@@ -288,22 +294,27 @@ export interface AiStatus {
 }
 
 /** The account at OpenWren AI, the paid service. */
+/** The two plans of OpenWren AI: the same features, and OpenWren AI Plus has five times the usage. */
+export type AiPlan = "ai" | "plus";
+/** How a plan is paid. */
+export type AiPeriod = "month" | "year";
+
 export interface AiAccount {
   email: string;
   /** True while a trial or a paid subscription is running. */
   paid: boolean;
   /** When the free trial ends (an ISO date and time), while one is running. */
   trialEnds?: string | null;
+  /** What the running subscription is for. */
+  plan?: AiPlan | null;
+  /** How it is paid. */
+  period?: AiPeriod | null;
+  /** When it renews (an ISO date and time), or ends if it was cancelled. */
+  renews?: string | null;
   usedToday: number;
   usedThisWeek: number;
   dailyLimit: number;
   weeklyLimit: number;
-}
-
-/** A sign-in handed over by OpenWren AI's welcome page; used only after the user agrees. */
-export interface AiHandover {
-  email: string;
-  code: string;
 }
 
 /** One request to a model, as listed in Settings. */
@@ -316,6 +327,10 @@ export interface AiRequestRow {
   host: string;
   result: "sent" | "held";
   reason: string;
+  /** How long the model took to answer, in milliseconds. */
+  tookMs?: number | null;
+  /** The model that answered, when the user chose it; empty for OpenWren AI. */
+  model?: string;
 }
 
 export interface AiRequests {

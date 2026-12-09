@@ -3,10 +3,12 @@ Categories={{categories}}
 {{#if comment}}
 Comment={{comment}}
 {{/if}}
-Exec={{exec}} %u
+Exec={{exec}}
 StartupWMClass={{exec}}
 Icon={{icon}}
 Name=OpenWren
 Terminal=false
 Type=Application
-MimeType=x-scheme-handler/openwren;{{#if mime_type}}{{mime_type}}{{/if}}
+{{#if mime_type}}
+MimeType={{mime_type}}
+{{/if}}
