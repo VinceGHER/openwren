@@ -28,7 +28,7 @@ html_handling = "auto-trailing-slash"
 [[d1_databases]]
 binding = "DB"
 database_name = "openwren-ai"
-database_id = "REPLACE-WITH-THE-DATABASE-ID"
+database_id = "f95be525-a486-4119-96a0-5ed9744ae6d2"
 migrations_dir = "migrations"
 
 # Requests per network address: asking for a code, checking one, opening the payment or billing page.
@@ -56,10 +56,10 @@ POLAR_API = "https://api.polar.sh"
 # The four products: OpenWren AI ($9 a month, $99 a year) and OpenWren AI Plus ($20 a
 # month, $199 a year), each with a 3-day trial. A plan whose id is not filled
 # in cannot be bought.
-POLAR_AI_MONTH = "REPLACE-WITH-THE-PRODUCT-ID"
-POLAR_AI_YEAR = "REPLACE-WITH-THE-PRODUCT-ID"
-POLAR_PLUS_MONTH = "REPLACE-WITH-THE-PRODUCT-ID"
-POLAR_PLUS_YEAR = "REPLACE-WITH-THE-PRODUCT-ID"
+POLAR_AI_MONTH = "c741925e-e8ff-420c-a789-1d24a8f14b93"
+POLAR_AI_YEAR = "4d10b07f-6778-49df-9b01-6acd87792382"
+POLAR_PLUS_MONTH = "616481d2-58f4-48f5-95d6-b0adc17ffe03"
+POLAR_PLUS_YEAR = "4ce497a1-1da4-4d80-919c-c07f32cf1656"
 # The model, at OpenRouter's regional addresses: a request sent to the "eu."
 # one is handled inside Europe, one sent to the "us." one inside the US, and a
 # request that cannot be served there fails. They need OpenRouter's Business plan.
