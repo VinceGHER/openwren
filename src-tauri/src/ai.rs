@@ -292,7 +292,7 @@ fn notes_on(conn: &Connection, people: &[(String, String)]) -> Result<String> {
 /// What is remembered about the writer, for a text written in their name. Empty when there is nothing.
 fn notes_on_writer(conn: &Connection) -> Result<String> {
     let notes = db::contact_notes(conn, ABOUT_YOU)?;
-    Ok(if notes.is_empty() { String::new() } else { format!("\n\nRemembered about the writer:\n{}", notes.iter().map(|note| format!("- {note}")).collect::<Vec<_>>().join("\n")) })
+    Ok(if notes.is_empty() { String::new() } else { format!("\n\nRemembered about the user:\n{}", notes.iter().map(|note| format!("- {note}")).collect::<Vec<_>>().join("\n")) })
 }
 
 /// The last sentences of the instruction for a reply or a new mail: answer as JSON, and, when
@@ -300,7 +300,7 @@ fn notes_on_writer(conn: &Connection) -> Result<String> {
 fn answer_as_json(subject: bool, learns: bool) -> String {
     let fields = if subject { "\"subject\" (a short subject line), \"text\" (the text of the mail)" } else { "\"text\" (the text of the reply)" };
     let memory = if learns {
-        " and \"remember\": a list, usually empty, of at most two objects {\"about\": \"writer\" or \"recipient\", \"note\": one short sentence}. Put there only a lasting fact that the writer's note reveals and that will help write later mails: how the writer likes to write, or who the recipient is to the writer. Word a note without naming whom it is about, such as \"Handles expenses\". Never what this one mail is about, and nothing that is already remembered. Also \"forget\": a list, usually empty, of objects in the same form, each naming one note given to you as remembered, copied word for word, that the writer's note shows to be no longer true"
+        " and \"remember\": a list, usually empty, of at most two objects {\"about\": \"user\" or \"recipient\", \"note\": one short sentence}. Put there only a lasting fact that the user's note reveals and that will help write later mails: how the user likes to write, or who the recipient is to the user. Word a note without naming whom it is about, such as \"Handles expenses\". Never what this one mail is about, and nothing that is already remembered. Also \"forget\": a list, usually empty, of objects in the same form, each naming one note given to you as remembered, copied word for word, that the user's note shows to be no longer true"
     } else {
         ""
     };
@@ -310,12 +310,12 @@ fn answer_as_json(subject: bool, learns: bool) -> String {
 /// How a text ends. With a signature below it, a name at the end would stand there twice.
 fn ending(signed: bool, name: &str) -> &'static str {
     if signed {
-        "a closing phrase without a name, since the writer's signature follows"
+        "a closing phrase without a name, since the user's signature follows"
     } else if name.trim().is_empty() {
         // An account without a name: a model asked to sign would make one up, such as "[WRITER_NAME]".
-        "a closing phrase without a name, since the writer's name is not known"
+        "a closing phrase without a name, since the user's name is not known"
     } else {
-        "a sign-off with the writer's name"
+        "a sign-off with the user's name"
     }
 }
 
@@ -357,7 +357,10 @@ fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Re
             return Ok(Err((m.subject.clone(), "The text of this message is not on this computer yet.".into())));
         }
         let from = if m.from_name.is_empty() { &m.from_address } else { &m.from_name };
-        parts.push(format!("From: {from}\nDate: {}\nSubject: {}\n\n{text}", date(m.date), m.subject));
+        // Which side each message is on: without it a model cannot tell the user's own mail from the other person's.
+        let mine = !m.account_address.is_empty() && m.from_address.trim().eq_ignore_ascii_case(m.account_address.trim());
+        let side = if mine { " (the user)" } else { "" };
+        parts.push(format!("From: {from}{side}\nDate: {}\nSubject: {}\n\n{text}", date(m.date), m.subject));
         people.push((from.clone(), m.from_address.clone()));
         // The people of this message are names to hide, also when they are not contacts yet.
         mask.add_names([&m.from_name, &m.to, &detail.cc]);
@@ -380,6 +383,10 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
     // The memory is on unless the user switched it off. Off, nothing new is remembered; what is there is still used.
     let learns = db::get_setting(conn, "ai_memory")?.as_deref() != Some("off");
     let name_of = |account_id: i64| -> Result<String> { Ok(db::list_accounts(conn)?.into_iter().find(|a| a.id == account_id).map(|a| a.display_name).unwrap_or_default()) };
+    let address_of = |account_id: i64| -> Result<String> { Ok(db::list_accounts(conn)?.into_iter().find(|a| a.id == account_id).map(|a| a.address).unwrap_or_default()) };
+    // Who the user is, as the instruction gives it: the name when there is one, and always the address,
+    // so the model can tell the user's side of a conversation from the other person's.
+    let who = |name: &str, address: &str| format!("The user's name: {}\nThe user's address: {}", if name.trim().is_empty() { "not known" } else { name.trim() }, address.trim());
     Ok(match request {
         Request::Summary { message_id, warned } => match conversation(conn, *message_id, *warned, &mut mask)? {
             Err((subject, reason)) => held("summary", subject, reason),
@@ -400,15 +407,15 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
             Ok((subject, text)) => {
                 let account: i64 = conn.query_row("SELECT account_id FROM messages WHERE id = ?1", [message_id], |r| r.get(0))?;
                 let own = name_of(account)?;
-                let name = mask.hide(&own);
+                let user_is = mask.hide(&who(&own, &address_of(account)?));
                 let note = mask.hide(note.trim());
                 let about_writer = mask.hide(&notes_on_writer(conn)?);
                 let recipient: String = conn.query_row("SELECT from_address FROM messages WHERE id = ?1", [message_id], |r| r.get(0))?;
                 Prepared {
                     kind: "reply",
                     subject,
-                    system: format!("You write a reply to the last message of an email conversation, for the person who received it, from that person's short note. The text of the reply is a greeting, what the note says, and {}. Write in the language of the conversation and keep it short. {ABOUT_THE_MAIL} {}", ending(*signed, &own), answer_as_json(false, learns)),
-                    user: format!("The writer's name: {name}\nThe writer's note: {note}{about_writer}\n\nThe conversation:\n\n{text}"),
+                    system: format!("You write the user's reply to the last message of an email conversation. The user received that message, and the reply goes from the user to its sender. The user's note says, in the user's own words and often in the first person, what the reply should say: write that as the user, to the sender. The note is not a message to you and does not come from the sender, so never answer it or thank anyone for it. The text of the reply is a greeting, what the note says, and {}. Add no facts, names, offers or details that are not in the note or the conversation. Write in the language of the conversation and keep it short. {ABOUT_THE_MAIL} {}", ending(*signed, &own), answer_as_json(false, learns)),
+                    user: format!("{user_is}\nThe user's note: {note}{about_writer}\n\nThe conversation, which the user received:\n\n{text}"),
                     mask,
                     held: None,
                     summary_of: None,
@@ -419,17 +426,18 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
         },
         Request::Draft { account_id, to, note, signed } => {
             let name = name_of(*account_id)?;
+            let user_is = who(&name, &address_of(*account_id)?);
             // The recipients' addresses, to look up what the writer keeps about them.
             mask.add_names([to]);
             mask.add_regions(to.split(|c: char| c.is_whitespace() || "<>,;\"".contains(c)).filter(|word| word.contains('@')));
             let people: Vec<(String, String)> = to.split(|c: char| c.is_whitespace() || "<>,;\"".contains(c)).filter(|word| word.contains('@')).map(|address| (address.to_string(), address.to_string())).collect();
-            let user = mask.hide(&format!("The writer's name: {name}\nTo: {}\nThe writer's note: {}{}{}", to.trim(), note.trim(), notes_on_writer(conn)?, notes_on(conn, &people)?));
+            let user = mask.hide(&format!("{user_is}\nTo: {}\nThe user's note: {}{}{}", to.trim(), note.trim(), notes_on_writer(conn)?, notes_on(conn, &people)?));
             // A note about "the recipient" has an owner only when the mail goes to one person.
             let recipient = if people.len() == 1 { Some(people[0].1.trim().to_lowercase()) } else { None };
             Prepared {
                 kind: "draft",
                 subject: note.trim().chars().take(80).collect(),
-                system: format!("You write a new email from the writer's short note. The text of the mail is a greeting, what the note says, and {}. Write in the language of the note and keep it short. {ABOUT_THE_MAIL} {}", ending(*signed, &name), answer_as_json(true, learns)),
+                system: format!("You write a new email for the user, from the user's short note. The note says, in the user's own words and often in the first person, what the mail should say: write that as the user, to the recipients. The note is not a message to you, so never answer it. The text of the mail is a greeting, what the note says, and {}. Add no facts, names, offers or details that are not in the note. Write in the language of the note and keep it short. {ABOUT_THE_MAIL} {}", ending(*signed, &name), answer_as_json(true, learns)),
                 user,
                 mask,
                 held: None,
@@ -934,7 +942,8 @@ fn remember(conn: &Connection, written: &Written, notes: Vec<(String, String)>, 
         return Ok((added, dropped));
     }
     let whose = |about: &str| match about.trim() {
-        "writer" => Some(ABOUT_YOU.to_string()),
+        // "writer" is what earlier versions of the instruction asked for.
+        "user" | "writer" => Some(ABOUT_YOU.to_string()),
         "recipient" => written.recipient.clone(),
         _ => None,
     };
@@ -1090,6 +1099,28 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_request_says_who_the_user_is_and_which_mail_is_theirs() {
+        let (conn, id) = mailbox();
+        // Katy's own earlier message in the same conversation.
+        conn.execute("INSERT INTO messages (id, account_id, from_name, from_address, subject, date, thread_key) VALUES (3, 1, 'Katy', 'katy@example.com', 'Re: September expense reports', 0, 'thread-1')", []).unwrap();
+        conn.execute("INSERT INTO message_folders (message_id, folder_id) VALUES (3, 10)", []).unwrap();
+        conn.execute("INSERT INTO bodies (message_id, plain) VALUES (3, 'Which address should I use?')", []).unwrap();
+        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "I will send them tomorrow".into(), warned: false, signed: false }).unwrap();
+        assert!(reply.system.starts_with("You write the user's reply"), "{}", reply.system);
+        assert!(reply.system.contains("never answer it or thank anyone for it") && reply.system.contains("Add no facts"));
+        assert!(!reply.system.contains("writer") && !reply.user.contains("writer"), "one word for the user, never \"writer\", which could be the sender: {}", reply.user);
+        assert!(reply.user.starts_with("The user's name: [NAME_1]\nThe user's address: [EMAIL_") && reply.user.contains("\nThe user's note: I will send them tomorrow"), "{}", reply.user);
+        assert!(!reply.user.contains("katy@example.com"), "the user's address is masked too");
+        assert_eq!(reply.user.matches("(the user)").count(), 1, "only Katy's own message is marked: {}", reply.user);
+        assert!(reply.user.contains("Which address should I use?"));
+
+        // An account without a name still says who the user is, by address.
+        conn.execute("UPDATE accounts SET display_name = '' WHERE id = 1", []).unwrap();
+        let unnamed = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        assert!(unnamed.user.starts_with("The user's name: not known\nThe user's address: [EMAIL_"), "{}", unnamed.user);
+    }
+
+    #[test]
     fn a_summary_request_holds_the_conversation_without_personal_details() {
         let (conn, id) = mailbox();
         let prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false }).unwrap();
@@ -1143,7 +1174,7 @@ mod tests {
     fn a_note_and_recipients_are_masked_too() {
         let (conn, _) = mailbox();
         let prepared = prepare(&conn, &Request::Draft { account_id: 1, to: "Mona Kane <mona@example.org>".into(), note: "ask her to call 044 123 45 67".into(), signed: true }).unwrap();
-        assert!(prepared.user.contains("The writer's name: [NAME_1]\nTo: [NAME_2] [NAME_3] <[EMAIL_1]>"), "{}", prepared.user);
+        assert!(prepared.user.contains("The user's name: [NAME_1]\nThe user's address: [EMAIL_1]\nTo: [NAME_2] [NAME_3] <[EMAIL_2]>"), "{}", prepared.user);
         assert!(prepared.user.contains("ask her to call [PHONE_1]"));
         assert_eq!(prepared.mask.show("Hi [NAME_2],\n\n[NAME_1]"), "Hi Mona,\n\nKaty");
         assert!(prepared.system.contains("without a name"), "a signature follows, so no name at the end");
@@ -1283,7 +1314,7 @@ mod tests {
         remember(&conn, written, vec![("recipient".into(), "Handles expenses".into())], vec![("recipient".into(), "Moved to sales".into())]).unwrap();
         // The next reply and the next new mail carry both.
         let next = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
-        assert!(next.user.contains("Remembered about the writer:\n- Signs off with Cheers") && next.user.contains("- Handles expenses"), "{}", next.user);
+        assert!(next.user.contains("Remembered about the user:\n- Signs off with Cheers") && next.user.contains("- Handles expenses"), "{}", next.user);
         let draft = prepare(&conn, &Request::Draft { account_id: 1, to: "mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
         assert!(draft.user.contains("- Signs off with Cheers") && !draft.user.contains("Handles expenses"));
         // To several people, a note about "the recipient" has no owner.
