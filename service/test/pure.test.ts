@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODE_SECONDS, cleanEmail, codeHash, judge, newCode } from "../src/codes";
+import { cleanEmail, codeHash, matches, newCode } from "../src/codes";
 import { promptBytes, readAnswer, readChat, toOpenAi, weighed } from "../src/chat";
 import { base64, hmac } from "../src/crypto";
 import { blockedUntil, setting, shift, used } from "../src/limits";
@@ -18,18 +18,14 @@ describe("codes", () => {
     for (let i = 0; i < 200; i++) expect(newCode()).toMatch(/^\d{6}$/);
   });
 
-  it("judges a guess: right, wrong, the fifth wrong one, expired, none waiting", async () => {
+  it("matches a guess against a stored code, for its own address only", async () => {
     const email = "ada@example.org";
-    const waiting = { hash: await codeHash(SECRET, email, "123456"), expires: 1000 + CODE_SECONDS, tries: 0 };
-    expect(await judge(SECRET, email, "123456", waiting, 1000)).toBe("right");
-    expect(await judge(SECRET, email, " 123456 ", waiting, 1000)).toBe("right");
-    expect(await judge(SECRET, email, "654321", waiting, 1000)).toBe("wrong");
-    expect(await judge(SECRET, email, 123456, waiting, 1000)).toBe("wrong");
-    expect(await judge(SECRET, email, "654321", { ...waiting, tries: 4 }, 1000)).toBe("dead");
-    expect(await judge(SECRET, email, "123456", waiting, 1000 + CODE_SECONDS)).toBe("dead");
-    expect(await judge(SECRET, email, "123456", undefined, 1000)).toBe("none");
-    // A code is good for its own address only.
-    expect(await judge(SECRET, "eve@example.org", "123456", waiting, 1000)).toBe("wrong");
+    const hash = await codeHash(SECRET, email, "123456");
+    expect(await matches(SECRET, email, "123456", hash)).toBe(true);
+    expect(await matches(SECRET, email, " 123456 ", hash)).toBe(true);
+    expect(await matches(SECRET, email, "654321", hash)).toBe(false);
+    expect(await matches(SECRET, email, 123456, hash)).toBe(false);
+    expect(await matches(SECRET, "eve@example.org", "123456", hash)).toBe(false);
   });
 });
 

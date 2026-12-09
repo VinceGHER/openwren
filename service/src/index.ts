@@ -10,7 +10,7 @@
 // an account is an email address, proven with a mailed code, and the app holds
 // the token that proof gives.
 
-import { CODE_SECONDS, DAILY_CODES, RESEND_SECONDS, cleanEmail, codeHash, judge, newCode, type Waiting } from "./codes";
+import { CODE_SECONDS, DAILY_CODES, MAX_TRIES, RESEND_SECONDS, cleanEmail, codeHash, matches, newCode, type Waiting } from "./codes";
 import { hex, hmac } from "./crypto";
 import { PROMPT_BYTES, promptBytes, readAnswer, readChat, toOpenAi, weighed } from "./chat";
 import { blockedUntil, setting, shift, used, utcDay } from "./limits";
@@ -165,13 +165,27 @@ async function signedIn(request: Request, env: Env, now: Date): Promise<User | n
 
 // ---------- codes ----------
 
-/** Checks a guess against the waiting code and records the outcome. A right code is used up. */
+/**
+ * Checks a guess against the waiting code. A right code is used up.
+ *
+ * The try is counted before the guess is checked, in one statement that only succeeds while the
+ * code is alive and has tries left. Requests sent at the same moment cannot all read "no tries yet":
+ * each one takes a try, and once MAX_TRIES are taken no further guess is even compared.
+ */
 async function codeIsRight(env: Env, email: string, guess: unknown, now: Date): Promise<boolean> {
-  const waiting = (await rows<Waiting>(env, "SELECT hash, expires, tries FROM codes WHERE email = ?", email))[0];
-  const verdict = await judge(env.SECRET, email, guess, waiting, seconds(now));
-  if (verdict === "wrong") await run(env, "UPDATE codes SET tries = tries + 1 WHERE email = ?", email);
-  else if (verdict !== "none") await run(env, "DELETE FROM codes WHERE email = ?", email);
-  return verdict === "right";
+  const at = seconds(now);
+  const claimed = (await rows<Waiting>(env, "UPDATE codes SET tries = tries + 1 WHERE email = ? AND expires > ? AND tries < ? RETURNING hash, expires, tries", email, at, MAX_TRIES))[0];
+  if (!claimed) {
+    // Expired or out of tries (or none waiting): drop what is left.
+    await run(env, "DELETE FROM codes WHERE email = ? AND (expires <= ? OR tries >= ?)", email, at, MAX_TRIES);
+    return false;
+  }
+  if (await matches(env.SECRET, email, guess, claimed.hash)) {
+    // Only one request can use up a right code, even when two send it at once.
+    return (await run(env, "DELETE FROM codes WHERE email = ? AND hash = ?", email, claimed.hash)) === 1;
+  }
+  if (claimed.tries >= MAX_TRIES) await run(env, "DELETE FROM codes WHERE email = ? AND hash = ?", email, claimed.hash);
+  return false;
 }
 
 /**
@@ -240,14 +254,11 @@ async function refresh(env: Env, world: World, id: string): Promise<boolean> {
     return true;
   }
   const paid = state.subscriptions.length > 0 ? 1 : 0;
-  const user = await userById(env, id);
-  try {
-    if (user) await run(env, "UPDATE users SET email = ?, paid = ?, trial_end = ?, plan = ?, renews = ? WHERE id = ?", state.email, paid, state.trialEnd, state.offer, state.renews, id);
-    else if (paid) await run(env, "INSERT INTO users (id, email, paid, trial_end, plan, renews) VALUES (?, ?, 1, ?, ?, ?)", id, state.email, state.trialEnd, state.offer, state.renews);
-  } catch {
-    // The address at Polar already belongs to another account here. Keep the addresses as they are.
-    if (user) await run(env, "UPDATE users SET paid = ?, trial_end = ?, plan = ?, renews = ? WHERE id = ?", paid, state.trialEnd, state.offer, state.renews, id);
-  }
+  // The address is never taken from Polar. It is the one proven here with a mailed code; Polar may
+  // let a customer change theirs without proof, and copying it could put someone else's address on
+  // this account, who would then be signed in to it. An account is only ever created by signing in,
+  // so a state for an id that is not here (a deleted account) changes nothing.
+  await run(env, "UPDATE users SET paid = ?, trial_end = ?, plan = ?, renews = ? WHERE id = ?", paid, state.trialEnd, state.offer, state.renews, id);
   return true;
 }
 

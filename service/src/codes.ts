@@ -40,11 +40,7 @@ export interface Waiting {
   tries: number;
 }
 
-/** What to do with a guess: accept it, count it as wrong, or drop the code because it ran out. */
-export async function judge(secret: string, email: string, guess: unknown, waiting: Waiting | undefined, now: number): Promise<"right" | "wrong" | "dead" | "none"> {
-  if (!waiting) return "none";
-  if (waiting.expires <= now) return "dead";
-  const right = typeof guess === "string" && /^\d{6}$/.test(guess.trim()) && same(await codeHash(secret, email, guess.trim()), waiting.hash);
-  if (right) return "right";
-  return waiting.tries + 1 >= MAX_TRIES ? "dead" : "wrong";
+/** True when a guess is the code whose hash is stored. The address is part of the hash. */
+export async function matches(secret: string, email: string, guess: unknown, hash: string): Promise<boolean> {
+  return typeof guess === "string" && /^\d{6}$/.test(guess.trim()) && same(await codeHash(secret, email, guess.trim()), hash);
 }

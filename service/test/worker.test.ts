@@ -169,8 +169,9 @@ async function polarSays(id: string, options: { secret?: string; at?: number } =
   return handle(new Request(`${ORIGIN}/webhooks/polar`, { method: "POST", headers: { "webhook-id": "msg_1", "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` }, body }), env, world());
 }
 
-/** Ada is a customer with a running trial, as after a finished checkout. */
+/** Ada is a customer with a running trial, as after she signed in and finished a checkout. */
 async function adaSubscribes() {
+  db.prepare("INSERT INTO users (id, email, paid) VALUES (?, ?, 0)").run(ADA, "ada@example.org");
   out.customers[ADA] = { email: "ada@example.org", subscriptions: [{ id: "sub_1", product_id: PRODUCT }] };
   expect((await polarSays(ADA)).status).toBe(200);
 }
@@ -296,6 +297,7 @@ describe("starting from the app", () => {
   });
 
   it("forgets the trial's end once the trial is over", async () => {
+    db.prepare("INSERT INTO users (id, email, paid) VALUES (?, ?, 0)").run(ADA, "ada@example.org");
     out.customers[ADA] = { email: "ada@example.org", subscriptions: [{ id: "sub_1", product_id: PRODUCT, status: "trialing", trial_end: "2026-12-07T10:00:00Z" }] };
     await polarSays(ADA);
     expect(users()[0].trial_end).toBe("2026-12-07T10:00:00.000Z");
@@ -308,6 +310,17 @@ describe("starting from the app", () => {
     out.customers[ADA] = { email: "ada@example.org", subscriptions: [{ id: "sub_1", product_id: "another-product" }] };
     await polarSays(ADA);
     expect(users()).toHaveLength(0);
+  });
+
+  it("never takes the address from Polar, and creates no account from a webhook", async () => {
+    await adaSubscribes();
+    out.customers[ADA].email = "eve@example.org";
+    await polarSays(ADA);
+    expect(users()).toMatchObject([{ id: ADA, email: "ada@example.org", paid: 1 }]);
+    const stranger = "bbbbbbbb-0000-4000-8000-000000000002";
+    out.customers[stranger] = { email: "eve@example.org", subscriptions: [{ id: "sub_2", product_id: PRODUCT }] };
+    expect((await polarSays(stranger)).status).toBe(200);
+    expect(users()).toHaveLength(1);
   });
 
   it("refuses a forged or stale webhook", async () => {
@@ -426,6 +439,21 @@ describe("signing in with a code", () => {
     const wrong = code === "000000" ? "111111" : "000000";
     for (let i = 0; i < 5; i++) expect((await app("/api/token", { email: "ada@example.org", code: wrong })).status).toBe(403);
     expect((await app("/api/token", { email: "ada@example.org", code })).status).toBe(403);
+  });
+
+  it("counts guesses sent at the same moment, so they cannot get past the five-guess limit", async () => {
+    const code = await codeFor("ada@example.org");
+    const wrong = (n: number) => String((Number(code) + 1 + n) % 1_000_000).padStart(6, "0");
+    const answers = await Promise.all(Array.from({ length: 20 }, (_, n) => app("/api/token", { email: "ada@example.org", code: wrong(n) })));
+    expect(answers.every((response) => response.status === 403)).toBe(true);
+    expect(codes()).toHaveLength(0);
+    expect((await app("/api/token", { email: "ada@example.org", code })).status).toBe(403);
+  });
+
+  it("lets a right code sign in once, even when it is sent twice at the same moment", async () => {
+    const code = await codeFor("ada@example.org");
+    const answers = await Promise.all([1, 2].map(() => app("/api/token", { email: "ada@example.org", code })));
+    expect(answers.map((response) => response.status).sort()).toEqual([200, 403]);
   });
 
   it("refuses a code after ten minutes", async () => {
