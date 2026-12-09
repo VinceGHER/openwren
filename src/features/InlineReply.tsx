@@ -101,7 +101,8 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
   // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
   // A message the rules hold back gets no "Write for me": its text may not go to a model.
   const assistOn = useStore((s) => aiOn(s.settings, "write"));
-  const assist = useHeld(m.id, warned, assistOn) === null && assistOn;
+  const allowed = useStore((s) => s.aiAllowed.includes(m.id));
+  const assist = useHeld(m.id, warned, assistOn, allowed) === null && assistOn;
   const [editor, setEditor] = useState<Editor | null>(null);
   // Whether the note box is shown is the user's choice, remembered: the toolbar button switches it.
   // While it is on, an empty reply opens with the note box, and Reply puts the cursor in it.
@@ -244,7 +245,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
           ))}
         </div>
       )}
-      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, signed: !!signature })} answering={{ messageId: m.id, warned }} focusNote={noteAsked || open === "asked"} onActive={(active) => (assistActive.current = active)} />}
+      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, allowed, signed: !!signature })} answering={{ messageId: m.id, warned, allowed }} focusNote={noteAsked || open === "asked"} onActive={(active) => (assistActive.current = active)} />}
       <RichText
         className="max-h-[40vh] min-h-28"
         onEditor={(created) => {

@@ -55,6 +55,9 @@ pub enum Request {
         /// True when the interface shows a warning on the message.
         #[serde(default)]
         warned: bool,
+        /// True when the user chose "Use AI anyway" for this message: it lifts every warning on it.
+        #[serde(default)]
+        allowed: bool,
     },
     /// A reply to a message, written from the user's note.
     Reply {
@@ -62,6 +65,8 @@ pub enum Request {
         note: String,
         #[serde(default)]
         warned: bool,
+        #[serde(default)]
+        allowed: bool,
         /// True when the user's signature follows the text, so the reply must not end with a name.
         #[serde(default)]
         signed: bool,
@@ -86,6 +91,8 @@ pub enum Request {
         message_id: Option<i64>,
         #[serde(default)]
         warned: bool,
+        #[serde(default)]
+        allowed: bool,
     },
     /// A question, answered from the mail on this computer that matches it best.
     Ask {
@@ -325,7 +332,7 @@ fn date(seconds: i64) -> String {
 
 /// The conversation a message belongs to, oldest first, as text that passed the guard:
 /// (subject of the message, the text). Err holds the reason the open message is held back.
-fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Result<std::result::Result<(String, String), (String, String)>> {
+fn conversation(conn: &Connection, id: i64, warned: bool, allowed: bool, mask: &mut Mask) -> Result<std::result::Result<(String, String), (String, String)>> {
     let never = never_send(conn)?;
     let mut ids: Vec<i64> = db::thread_messages(conn, id)?.iter().map(|m| m.id).collect();
     if !ids.contains(&id) {
@@ -343,10 +350,11 @@ fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Re
             subject = m.subject.clone();
         }
         let types: Vec<String> = detail.attachments.iter().map(|a| a.mime_type.clone()).collect();
-        // The opened message is judged by what the app shows for it, which covers more than sender
-        // checks and can be lifted with "Use AI anyway". The others are judged by their sender checks.
+        // A failed sender check holds a message back whether or not the app shows a warning (it may
+        // not, when warnings are switched off). The opened message also counts the app's own warnings,
+        // and "Use AI anyway" lifts all of them for it, and for it alone.
         let failed = guard::sender_check_failed(m.auth.as_deref().unwrap_or(""), db::auth_server(conn, m.account_id)?.as_deref());
-        let mail = guard::Mail { from_address: &m.from_address, account_id: m.account_id, folder_id: m.folder_id, subject: &m.subject, plain: &detail.plain, attachment_types: &types, warned: if message == id { warned } else { failed } };
+        let mail = guard::Mail { from_address: &m.from_address, account_id: m.account_id, folder_id: m.folder_id, subject: &m.subject, plain: &detail.plain, attachment_types: &types, warned: if message == id { !allowed && (failed || warned) } else { failed } };
         if let Some(reason) = guard::held_back(&mail, &never) {
             if message == id {
                 return Ok(Err((m.subject.clone(), reason)));
@@ -390,7 +398,7 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
     // so the model can tell the user's side of a conversation from the other person's.
     let who = |name: &str, address: &str| format!("The user's name: {}\nThe user's address: {}", if name.trim().is_empty() { "not known" } else { name.trim() }, address.trim());
     Ok(match request {
-        Request::Summary { message_id, warned } => match conversation(conn, *message_id, *warned, &mut mask)? {
+        Request::Summary { message_id, warned, allowed } => match conversation(conn, *message_id, *warned, *allowed, &mut mask)? {
             Err((subject, reason)) => held("summary", subject, reason),
             Ok((subject, text)) => Prepared {
                 kind: "summary",
@@ -404,7 +412,7 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                 written: None,
             },
         },
-        Request::Reply { message_id, note, warned, signed } => match conversation(conn, *message_id, *warned, &mut mask)? {
+        Request::Reply { message_id, note, warned, allowed, signed } => match conversation(conn, *message_id, *warned, *allowed, &mut mask)? {
             Err((subject, reason)) => held("reply", subject, reason),
             Ok((subject, text)) => {
                 let account: i64 = conn.query_row("SELECT account_id FROM messages WHERE id = ?1", [message_id], |r| r.get(0))?;
@@ -448,11 +456,11 @@ pub fn prepare(conn: &Connection, request: &Request) -> Result<Prepared> {
                 written: Some(Written { learns, recipient }),
             }
         }
-        Request::Rewrite { text, instruction, context, message_id, warned } => {
+        Request::Rewrite { text, instruction, context, message_id, warned, allowed } => {
             // The conversation a reply answers gives the model the same view as for a draft. When
             // the rules hold that message back, the rewrite goes without it and is not held itself.
             let answered = match message_id {
-                Some(id) => conversation(conn, *id, *warned, &mut mask)?.ok().map(|(_, text)| text),
+                Some(id) => conversation(conn, *id, *warned, *allowed, &mut mask)?.ok().map(|(_, text)| text),
                 None => None,
             };
             let whole = clip(context.trim(), 2 * CHARS_PER_MESSAGE, 2 * BYTES_PER_MESSAGE);
@@ -1107,7 +1115,7 @@ mod tests {
         conn.execute("INSERT INTO messages (id, account_id, from_name, from_address, subject, date, thread_key) VALUES (3, 1, 'Katy', 'katy@example.com', 'Re: September expense reports', 0, 'thread-1')", []).unwrap();
         conn.execute("INSERT INTO message_folders (message_id, folder_id) VALUES (3, 10)", []).unwrap();
         conn.execute("INSERT INTO bodies (message_id, plain) VALUES (3, 'Which address should I use?')", []).unwrap();
-        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "I will send them tomorrow".into(), warned: false, signed: false }).unwrap();
+        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "I will send them tomorrow".into(), warned: false, allowed: false, signed: false }).unwrap();
         assert!(reply.system.starts_with("You write the user's reply"), "{}", reply.system);
         assert!(reply.system.contains("never answer it or thank anyone for it") && reply.system.contains("Add no facts"));
         assert!(!reply.system.contains("writer") && !reply.user.contains("writer"), "one word for the user, never \"writer\", which could be the sender: {}", reply.user);
@@ -1118,14 +1126,14 @@ mod tests {
 
         // An account without a name still says who the user is, by address.
         conn.execute("UPDATE accounts SET display_name = '' WHERE id = 1", []).unwrap();
-        let unnamed = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        let unnamed = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, allowed: false, signed: false }).unwrap();
         assert!(unnamed.user.starts_with("The user's name: not known\nThe user's address: [EMAIL_"), "{}", unnamed.user);
     }
 
     #[test]
     fn a_summary_request_holds_the_conversation_without_personal_details() {
         let (conn, id) = mailbox();
-        let prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false }).unwrap();
+        let prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false, allowed: false }).unwrap();
         let sent = prepared.sent_text();
         assert!(prepared.held.is_none());
         assert!(sent.contains("Please send your reports to [EMAIL_1] by Friday."));
@@ -1140,7 +1148,7 @@ mod tests {
     #[test]
     fn text_changed_in_the_preview_is_sent_instead_and_masked_again() {
         let (conn, id) = mailbox();
-        let mut prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false }).unwrap();
+        let mut prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false, allowed: false }).unwrap();
         prepared.replace_text("  From: [NAME_1]\n\nSend the reports to [EMAIL_1] or to anna@other.example, says Laurence.  ");
         assert_eq!(prepared.user, "From: [NAME_1]\n\nSend the reports to [EMAIL_1] or to [EMAIL_2], says [NAME_1].");
         assert!(prepared.system.starts_with("You summarise"));
@@ -1152,21 +1160,21 @@ mod tests {
     fn a_message_on_the_never_send_list_is_held_back() {
         let (conn, id) = mailbox();
         db::set_setting(&conn, "ai_never_send", r#"[{"kind":"domain","value":"contoso.example"}]"#).unwrap();
-        let prepared = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        let prepared = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, allowed: false, signed: false }).unwrap();
         assert!(prepared.held.unwrap().starts_with("contoso.example is on your never-send list"));
         assert_eq!(prepared.user, "");
         db::set_setting(&conn, "ai_never_send", "[]").unwrap();
-        let reply = prepare(&conn, &Request::Reply { message_id: 2, note: "tell Laurence ok".into(), warned: false, signed: false }).unwrap();
+        let reply = prepare(&conn, &Request::Reply { message_id: 2, note: "tell Laurence ok".into(), warned: false, allowed: false, signed: false }).unwrap();
         assert!(!reply.user.contains("Katy") && !reply.user.contains("Laurence"), "the writer's name and a name in the note are hidden: {}", reply.user);
     }
 
     #[test]
     fn a_warned_message_is_held_back_and_a_warned_earlier_one_is_left_out() {
         let (conn, id) = mailbox();
-        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: true }).unwrap().held.is_some());
+        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: true, allowed: false }).unwrap().held.is_some());
         // The first message now holds a sign-in code: the later one is still summarised, without it.
         conn.execute("UPDATE messages SET subject = 'Your verification code' WHERE id = 1", []).unwrap();
-        let prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false }).unwrap();
+        let prepared = prepare(&conn, &Request::Summary { message_id: id, warned: false, allowed: false }).unwrap();
         assert!(prepared.held.is_none());
         assert!(!prepared.user.contains("Please send your reports"));
         assert!(prepared.user.contains("1 of the messages in this conversation are left out."));
@@ -1177,9 +1185,11 @@ mod tests {
         let (conn, id) = mailbox();
         db::set_setting(&conn, "auth_server_1", "mx.example.com").unwrap();
         conn.execute("UPDATE messages SET auth = 'id=mx.example.com;dmarc=fail' WHERE id = ?1", [id]).unwrap();
-        // Shown with its warning: held back. Allowed by the user: the app sends warned = false, and it goes.
-        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: true }).unwrap().held.is_some());
-        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: false }).unwrap().held.is_none());
+        // Held back even when the app shows no warning (warnings switched off), and with one.
+        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: false, allowed: false }).unwrap().held.is_some());
+        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: true, allowed: false }).unwrap().held.is_some());
+        // "Use AI anyway" lifts it for this message.
+        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: true, allowed: true }).unwrap().held.is_none());
     }
 
     #[test]
@@ -1246,7 +1256,7 @@ mod tests {
     fn notes_on_the_people_in_a_request_go_with_it() {
         let (conn, id) = mailbox();
         db::set_contact_notes(&conn, "laurence@contoso.example", &["Handles expenses".into(), "Reach him at l.g@contoso.example".into()]).unwrap();
-        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, allowed: false, signed: false }).unwrap();
         assert!(reply.user.contains("Remembered about [NAME_1]:\n- Handles expenses\n- Reach him at [EMAIL_"), "notes are masked like the rest: {}", reply.user);
         assert_eq!(reply.user.matches("Remembered about [NAME").count(), 1, "one block for two messages of the same sender");
         let draft = prepare(&conn, &Request::Draft { account_id: 1, to: "Laurence <laurence@contoso.example>, mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
@@ -1274,14 +1284,14 @@ mod tests {
     #[test]
     fn a_rewrite_carries_the_whole_mail_and_the_conversation_it_answers() {
         let (conn, id) = mailbox();
-        let alone = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: String::new(), message_id: None, warned: false }).unwrap();
+        let alone = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: String::new(), message_id: None, warned: false, allowed: false }).unwrap();
         assert!(alone.user.ends_with("The part to change:\n\nsee you soon") && !alone.user.contains("for context only"), "{}", alone.user);
-        let reply = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: "Thanks for the report, see you soon".into(), message_id: Some(id), warned: false }).unwrap();
+        let reply = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: "Thanks for the report, see you soon".into(), message_id: Some(id), warned: false, allowed: false }).unwrap();
         assert!(reply.user.contains("The whole mail being written, for context only:\n\nThanks for the report, see you soon\n\nThe part to change:\n\nsee you soon"), "{}", reply.user);
         assert!(reply.user.contains("The conversation this mail answers, for context only:\n\nFrom: "), "{}", reply.user);
         // A message the rules hold back is left out, and the rewrite still goes.
         db::set_setting(&conn, "ai_never_send", r#"[{"kind":"domain","value":"contoso.example"}]"#).unwrap();
-        let held = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: "Thanks, see you soon".into(), message_id: Some(id), warned: false }).unwrap();
+        let held = prepare(&conn, &Request::Rewrite { text: "see you soon".into(), instruction: "Shorter".into(), context: "Thanks, see you soon".into(), message_id: Some(id), warned: false, allowed: false }).unwrap();
         assert!(held.held.is_none() && !held.user.contains("The conversation this mail answers"), "{}", held.user);
     }
 
@@ -1312,7 +1322,7 @@ mod tests {
     #[test]
     fn what_a_draft_says_to_remember_is_kept_once_and_used_next_time() {
         let (conn, id) = mailbox();
-        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        let reply = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, allowed: false, signed: false }).unwrap();
         assert!(reply.system.contains("\"remember\""), "the memory is on unless switched off");
         let written = reply.written.as_ref().unwrap();
         let notes = || vec![("recipient".to_string(), "  Handles   expenses ".to_string()), ("writer".to_string(), "Signs off with Cheers".to_string()), ("writer".to_string(), "A third note".to_string())];
@@ -1325,7 +1335,7 @@ mod tests {
         assert_eq!(db::contact_notes(&conn, "laurence@contoso.example").unwrap(), ["Moved to sales"]);
         remember(&conn, written, vec![("recipient".into(), "Handles expenses".into())], vec![("recipient".into(), "Moved to sales".into())]).unwrap();
         // The next reply and the next new mail carry both.
-        let next = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        let next = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, allowed: false, signed: false }).unwrap();
         assert!(next.user.contains("Remembered about the user:\n- Signs off with Cheers") && next.user.contains("- Handles expenses"), "{}", next.user);
         let draft = prepare(&conn, &Request::Draft { account_id: 1, to: "mona@example.org".into(), note: "hello".into(), signed: false }).unwrap();
         assert!(draft.user.contains("- Signs off with Cheers") && !draft.user.contains("Handles expenses"));
@@ -1334,7 +1344,7 @@ mod tests {
         assert!(remember(&conn, several.written.as_ref().unwrap(), vec![("recipient".into(), "Likes tea".into())], vec![]).unwrap().0.is_empty());
         // Switched off, the model is not asked and nothing is added; what is there is still used.
         db::set_setting(&conn, "ai_memory", "off").unwrap();
-        let off = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, signed: false }).unwrap();
+        let off = prepare(&conn, &Request::Reply { message_id: id, note: "ok".into(), warned: false, allowed: false, signed: false }).unwrap();
         assert!(!off.system.contains("remember") && off.user.contains("- Handles expenses"));
         let (new, gone) = remember(&conn, off.written.as_ref().unwrap(), vec![("writer".into(), "Another".into())], vec![("writer".into(), "Signs off with Cheers".into())]).unwrap();
         assert!(new.is_empty() && gone.is_empty());

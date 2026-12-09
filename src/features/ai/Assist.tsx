@@ -35,7 +35,7 @@ interface Props {
   /** Told whenever a request is running or a note is typed, so a reply box does not fold away under it. */
   onActive?: (active: boolean) => void;
   /** In a reply: the message being answered. Its conversation goes along with a rewrite, as it does with a draft. */
-  answering?: { messageId: number; warned: boolean };
+  answering?: { messageId: number; warned: boolean; allowed?: boolean };
 }
 
 /**
