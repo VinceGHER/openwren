@@ -1,7 +1,9 @@
 OpenWren
 Copyright 2026 The OpenWren authors
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+This product is licensed under the Apache License, Version 2.0 (see LICENSE),
+except the service/ folder (the OpenWren AI service), which is licensed under
+the GNU Affero General Public License, version 3 (see service/LICENSE).
 
 It bundles third-party software, fonts and icons under their own licences;
 see THIRD-PARTY-NOTICES.md. Company logos shown for well-known senders come

@@ -3,6 +3,17 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   Account,
   AccountUpdate,
+  AiAccount,
+  AiPeriod,
+  AiPlan,
+  AiAnswer,
+  AiPreview,
+  AiRequestInput,
+  AiRequests,
+  AiSent,
+  AiStatus,
+  ContactNotes,
+  SearchPlan,
   Contact,
   Flags,
   Folder,
@@ -150,6 +161,45 @@ export interface Backend {
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
 
+  /** Whether a model server is entered, and whether its key is saved. */
+  aiStatus(): Promise<AiStatus>;
+  /** Keeps the model server's key in the system keyring; an empty key removes it. */
+  aiSetKey(key: string): Promise<void>;
+  /** Sends one short question that holds no mail, to check the server, the key and the model. */
+  aiTest(): Promise<string>;
+  /** OpenWren AI: mail a code to the address. It proves a new address and signs a known one in. */
+  aiSendCode(email: string): Promise<void>;
+  /** OpenWren AI: sign in with the mailed code; a first sign-in creates the account. Returns the account's address. */
+  aiSignIn(email: string, code: string): Promise<string>;
+  aiSignOut(): Promise<void>;
+  /** OpenWren AI: the account, or null when this computer is not signed in. With `check`, an unpaid account is first looked up at Polar. */
+  aiAccount(check?: boolean): Promise<AiAccount | null>;
+  /** OpenWren AI: the code in a mail from the service dated `since` (Unix seconds) or later, if that mail is in an inbox here. */
+  aiCodeFromInbox(since: number): Promise<string | null>;
+  /** OpenWren AI: the address of Polar's payment page for this account, or null when it already has a running subscription. */
+  aiCheckout(plan: AiPlan, period: AiPeriod): Promise<string | null>;
+  /** OpenWren AI: the address of Polar's billing pages for this account, already signed in there. */
+  aiPortal(): Promise<string>;
+  /** OpenWren AI: end the sign-in on every computer, this one included. */
+  aiSignOutEverywhere(): Promise<void>;
+  /** OpenWren AI: delete the account, which first ends its subscription. */
+  aiDeleteAccount(): Promise<void>;
+  /** Sends a question alone, without any mail, and returns what to search the mailbox for. */
+  aiPlan(question: string): Promise<SearchPlan>;
+  /** What a request would send. Sends nothing. */
+  aiPreview(request: AiRequestInput): Promise<AiPreview>;
+  /** Sends a request to the model and lists it. `edited` is the text as changed in the preview. */
+  aiRun(request: AiRequestInput, edited?: string): Promise<AiAnswer>;
+  /** The summary already made for a message, if any. */
+  aiSummary(messageId: number): Promise<AiAnswer | null>;
+  aiRequests(limit: number): Promise<AiRequests>;
+  /** One request with the text that was sent; null once it is older than 30 days. */
+  aiRequest(id: number): Promise<AiSent | null>;
+  /** Replaces the notes on an address; with none, the address is forgotten. */
+  setContactNotes(address: string, notes: string[]): Promise<void>;
+  /** Every address the user wrote notes on. */
+  contactsWithNotes(): Promise<ContactNotes[]>;
+
   openLink(url: string): Promise<void>;
   /** Folders or messages of an account changed. */
   onChanged(listener: (accountId: number) => void): Unsubscribe;
@@ -232,6 +282,27 @@ const tauriBackend: Backend = {
   markReady: () => invoke("mark_ready"),
   getSetting: (key) => invoke("get_setting", { key }),
   setSetting: (key, value) => invoke("set_setting", { key, value }),
+
+  aiStatus: () => invoke("ai_status"),
+  aiSetKey: (key) => invoke("ai_set_key", { key }),
+  aiTest: () => invoke("ai_test"),
+  aiSendCode: (email) => invoke("ai_send_code", { email }),
+  aiSignIn: (email, code) => invoke("ai_sign_in", { email, code }),
+  aiSignOut: () => invoke("ai_sign_out"),
+  aiAccount: (check = false) => invoke("ai_account", { check }),
+  aiCodeFromInbox: (since) => invoke("ai_code_from_inbox", { since }),
+  aiCheckout: (plan, period) => invoke("ai_checkout", { plan, period }),
+  aiPortal: () => invoke("ai_portal"),
+  aiSignOutEverywhere: () => invoke("ai_sign_out_everywhere"),
+  aiDeleteAccount: () => invoke("ai_delete_account"),
+  aiPlan: (question) => invoke("ai_plan", { question }),
+  aiPreview: (request) => invoke("ai_preview", { request }),
+  aiRun: (request, edited) => invoke("ai_run", { request, edited: edited ?? null }),
+  aiSummary: (messageId) => invoke("ai_summary", { messageId }),
+  aiRequests: (limit) => invoke("ai_requests", { limit }),
+  aiRequest: (id) => invoke("ai_request", { id }),
+  setContactNotes: (address, notes) => invoke("set_contact_notes", { address, notes }),
+  contactsWithNotes: () => invoke("contacts_with_notes"),
 
   openLink: (url) => invoke("open_link", { url }),
   onChanged: (listener) => subscribe("mail-changed", listener),

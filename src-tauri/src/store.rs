@@ -22,6 +22,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0009_picked_files_time.sql"),
     include_str!("../migrations/0010_signature_html.sql"),
     include_str!("../migrations/0011_attachments_with_content_id.sql"),
+    include_str!("../migrations/0012_ai.sql"),
+    include_str!("../migrations/0013_ai_timing.sql"),
 ];
 
 const PLAIN_HEADER: &[u8; 16] = b"SQLite format 3\0";

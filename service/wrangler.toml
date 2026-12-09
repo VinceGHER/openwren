@@ -1,0 +1,159 @@
+name = "openwren-ai"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+# Reached only at its own domain (see the route below), never on *.workers.dev.
+workers_dev = false
+preview_urls = false
+
+# Privacy: Workers observability and logs stay OFF. Mail text passes through
+# this Worker on its way to the model; turning logs on, Logpush, or running
+# `wrangler tail` in production could have Cloudflare keep parts of requests.
+# This service promises to keep none of it.
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+# The few static pages (what it is, privacy, terms, "all set"). A request that matches no file reaches the Worker.
+[assets]
+directory = "public"
+html_handling = "auto-trailing-slash"
+
+# Account data stays in the EU: create the database with
+#   wrangler d1 create openwren-ai --jurisdiction=eu
+# and put its id here.
+[[d1_databases]]
+binding = "DB"
+database_name = "openwren-ai"
+database_id = "f95be525-a486-4119-96a0-5ed9744ae6d2"
+migrations_dir = "migrations"
+
+# Requests per network address: asking for a code, checking one, opening the payment or billing page.
+[[ratelimits]]
+name = "BY_IP"
+namespace_id = "2001"
+simple = { limit = 10, period = 60 }
+
+# Model requests per account.
+[[ratelimits]]
+name = "MODEL"
+namespace_id = "2002"
+simple = { limit = 30, period = 60 }
+
+# The code mails. This binding can send from the one address only.
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["no-reply@openwren.app"]
+
+[vars]
+# This service's own address; Polar sends a customer back to its /done page.
+ORIGIN = "https://ai.openwren.app"
+# Polar. The sandbox is https://sandbox-api.polar.sh
+POLAR_API = "https://api.polar.sh"
+# The four products: OpenWren AI ($9 a month, $99 a year) and OpenWren AI Plus ($20 a
+# month, $199 a year), each with a 3-day trial. A plan whose id is not filled
+# in cannot be bought.
+POLAR_AI_MONTH = "c741925e-e8ff-420c-a789-1d24a8f14b93"
+POLAR_AI_YEAR = "4d10b07f-6778-49df-9b01-6acd87792382"
+POLAR_PLUS_MONTH = "616481d2-58f4-48f5-95d6-b0adc17ffe03"
+POLAR_PLUS_YEAR = "4ce497a1-1da4-4d80-919c-c07f32cf1656"
+# The model, at OpenRouter's regional addresses: a request sent to the "eu."
+# one is handled inside Europe, one sent to the "us." one inside the US, and a
+# request that cannot be served there fails. They need OpenRouter's Business plan.
+MODEL_URL_EU = "https://eu.openrouter.ai/api/v1"
+MODEL_URL_US = "https://us.openrouter.ai/api/v1"
+MODEL_NAME = "anthropic/claude-haiku-5.5"
+# The longest answer, and what one account may use. Usage is counted in input
+# tokens: an output token counts OUTPUT_WEIGHT times, the model's output price
+# divided by its input price, so the limits follow cost whatever the mix.
+MAX_OUTPUT_TOKENS = "2048"
+DAILY_TOKENS = "1500000"
+WEEKLY_TOKENS = "5000000"
+OUTPUT_WEIGHT = "5"
+# OpenWren AI Plus has this many times the daily and weekly limits.
+PLUS_TIMES = "5"
+# Sign-in codes are mailed through Cloudflare Email Sending, from this address.
+# Its domain must be onboarded under Email Service, Email Sending.
+MAIL_FROM = "no-reply@openwren.app"
+
+# Secrets, set with `wrangler secret put` and never written in this file:
+#   SECRET             signs tokens and codes; 32 random bytes or more
+#   POLAR_TOKEN        Polar organisation access token
+#   POLAR_WEBHOOK_SECRET
+#   OPENROUTER_KEY     an OpenRouter API key with a spending limit; zero retention is also enforced in its account
+
+[[routes]]
+pattern = "ai.openwren.app"
+custom_domain = true
+
+# ---------------------------------------------------------------------------
+# Staging: `wrangler deploy --env staging`. A separate Worker, database and
+# address, with Polar's sandbox. Its secrets are its own (`--env staging`).
+# It is kept private with Cloudflare Access; see README, "Staging".
+# ---------------------------------------------------------------------------
+[env.staging]
+name = "openwren-ai-staging"
+workers_dev = false
+preview_urls = false
+
+[env.staging.observability]
+enabled = false
+
+[env.staging.observability.logs]
+enabled = false
+invocation_logs = false
+
+[env.staging.assets]
+directory = "public"
+html_handling = "auto-trailing-slash"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "openwren-ai-staging"
+database_id = "429c0cf7-b194-4713-b247-87506014cd37"
+migrations_dir = "migrations"
+
+[[env.staging.ratelimits]]
+name = "BY_IP"
+namespace_id = "3001"
+simple = { limit = 10, period = 60 }
+
+[[env.staging.ratelimits]]
+name = "MODEL"
+namespace_id = "3002"
+simple = { limit = 30, period = 60 }
+
+[[env.staging.send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["no-reply@openwren.app"]
+
+[env.staging.vars]
+ORIGIN = "https://ai-staging.openwren.app"
+POLAR_API = "https://sandbox-api.polar.sh"
+# The four products in Polar's sandbox.
+POLAR_AI_MONTH = "3f0ebcc9-5d8b-427e-be06-6976231a2bae"
+POLAR_AI_YEAR = "3dca0018-e21d-4344-91e5-4bf2fb51d535"
+POLAR_PLUS_MONTH = "402d1a25-4ff4-49cf-94ea-c1fec426873e"
+POLAR_PLUS_YEAR = "6803674f-ed4e-4398-8bc0-0f67d6831cf1"
+MODEL_URL_EU = "https://eu.openrouter.ai/api/v1"
+MODEL_URL_US = "https://us.openrouter.ai/api/v1"
+MODEL_NAME = "anthropic/claude-haiku-5.5"
+MAX_OUTPUT_TOKENS = "2048"
+DAILY_TOKENS = "1500000"
+WEEKLY_TOKENS = "5000000"
+OUTPUT_WEIGHT = "5"
+# OpenWren AI Plus has this many times the daily and weekly limits.
+PLUS_TIMES = "5"
+MAIL_FROM = "no-reply@openwren.app"
+# Only the testers may use staging: its Polar is the sandbox, which takes test cards,
+# but its model requests are paid for. The addresses are a secret, kept out of this file:
+#   npx wrangler secret put ALLOWED_EMAILS --env staging
+# Until it is set, staging lets nobody in.
+ONLY_ALLOWED = "yes"
+
+[[env.staging.routes]]
+pattern = "ai-staging.openwren.app"
+custom_domain = true

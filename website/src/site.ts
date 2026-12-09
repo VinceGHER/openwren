@@ -58,13 +58,30 @@ async function publishedRelease(): Promise<Release> {
 
 export const RELEASE = await publishedRelease();
 
+/**
+ * How many stars the repository has, read from GitHub's public API when the site is built, as
+ * "1.2k" above a thousand. Null when GitHub could not be asked: the link then shows no number.
+ */
+async function starCount(): Promise<string | null> {
+  try {
+    const response = await fetch('https://api.github.com/repos/VinceGHER/openwren', { headers: { Accept: 'application/vnd.github+json' } });
+    const count = response.ok ? ((await response.json()) as { stargazers_count?: unknown }).stargazers_count : null;
+    if (typeof count !== 'number') return null;
+    return count >= 1000 ? `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(count);
+  } catch {
+    return null;
+  }
+}
+
+export const STARS = await starCount();
+
 /** Structured data for search engines: what OpenWren is, where it runs and that it is free. */
 export const SOFTWARE_LD = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
   name: 'OpenWren',
   description:
-    'A free, open-source email client for Windows, Mac and Linux. Mail is kept on your computer in an encrypted database, with fast full-text search.',
+    'A free, open-source email client for Windows, Mac and Linux, with optional private AI that writes replies, rewrites text and sums up conversations. Mail is kept on your computer in an encrypted database, with fast full-text search.',
   applicationCategory: 'CommunicationApplication',
   applicationSubCategory: 'Email client',
   operatingSystem: 'Windows, macOS, Linux',

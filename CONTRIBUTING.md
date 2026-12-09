@@ -58,7 +58,7 @@ A change to the engine needs a test. A change to a screen needs a before and aft
 
 ## Sign your work
 
-OpenWren is licensed under Apache-2.0, and contributions are accepted under the same licence. Add a sign-off line to each commit to confirm you wrote the change or have the right to submit it (the [Developer Certificate of Origin](https://developercertificate.org)):
+OpenWren is licensed under Apache-2.0, and contributions are accepted under the same licence. The one exception is the `service/` folder, which is AGPL-3.0: contributions to it are accepted under AGPL-3.0. Add a sign-off line to each commit to confirm you wrote the change or have the right to submit it (the [Developer Certificate of Origin](https://developercertificate.org)):
 
 ```bash
 git commit -s -m "Fix the unread count in All inboxes"

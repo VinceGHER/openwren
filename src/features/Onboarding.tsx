@@ -6,23 +6,29 @@ import {
   IconCheck,
   IconCode,
   IconEyeOff,
-  IconHeart,
+  IconList,
   IconLock,
   IconMail,
   IconPaperclip,
+  IconPencil,
   IconShieldCheck,
+  IconSparkles,
   IconUserHeart,
 } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import logo from "../../src-tauri/icons/128x128@2x.png";
 import { backend } from "../backend";
-import { PRIVACY_PAGE, REPOSITORY, SPONSOR_PAGE } from "../lib/links";
+import { PRIVACY_PAGE, REPOSITORY } from "../lib/links";
 import { TEXT_SIZES } from "../lib/font";
 import { useStore } from "../store";
 import { preferAccountKind } from "./AddAccount";
+import { AiAddress, AiCode, AiCodeHint } from "./ai/AiSettings";
+import { PLAN_NAMES, PeriodSwitch, PlanCards, planPrice } from "./ai/plans";
+import { useOpenWrenAi } from "./ai/useOpenWrenAi";
 import { MOD } from "../lib/keys";
 
-const STEPS = ["Welcome", "Account", "Look", "Ready"] as const;
+const STEPS = ["Welcome", "Account", "Look", "AI", "Ready"] as const;
+const AI_STEP = 3;
 
 /** The filled accent button used only here: the one obvious next step on each screen. */
 function Next({ children, onClick, disabled }: { children: React.ReactNode; onClick: () => void; disabled?: boolean }) {
@@ -40,6 +46,36 @@ function Point({ icon, title, text }: { icon: React.ReactNode; title: string; te
       <div>
         <div className="text-ink">{title}</div>
         <div className="text-ink2">{text}</div>
+      </div>
+    </div>
+  );
+}
+
+/** A question with two answers, neither chosen in advance: each answer is a card that says what it means. */
+function Question<T extends string>({ title, text, value, options, onChange }: { title: string; text: string; value: T | ""; options: [T, string, string][]; onChange: (answer: T) => void }) {
+  return (
+    <div className="mt-6">
+      <h2 className="text-[17px] text-ink">{title}</h2>
+      <p className="mt-1 text-[14px] text-ink2">{text}</p>
+      <div className="mt-3 grid grid-cols-2 gap-3" role="radiogroup" aria-label={title}>
+        {options.map(([answer, name, means]) => (
+          <button
+            key={answer}
+            type="button"
+            role="radio"
+            aria-checked={value === answer}
+            onClick={() => onChange(answer)}
+            className={`flex flex-col gap-1 rounded-2xl border px-4 py-3 text-left ${value === answer ? "border-line bg-sel" : "border-edge hover:border-line hover:bg-hover"}`}
+          >
+            <span className="flex items-center gap-2 font-semibold text-ink">
+              <span aria-hidden="true" className={`flex size-4 flex-none items-center justify-center rounded-full border ${value === answer ? "border-brand" : "border-ink3"}`}>
+                {value === answer && <span className="size-2 rounded-full bg-brand" />}
+              </span>
+              {name}
+            </span>
+            {means && <span className="text-[13px] text-ink2">{means}</span>}
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -108,14 +144,15 @@ function Preview() {
   );
 }
 
-/** First-run welcome: what OpenWren is, add an account, pick the look, start. */
+/** First-run welcome: what OpenWren is, add an account, pick the look, the optional AI features, start. */
 export function Onboarding() {
   const accounts = useStore((s) => s.accounts);
   const settings = useStore((s) => s.settings);
   const { setSetting, setDialog, setWelcome } = useStore.getState();
   // Nothing is chosen in advance: the count is sent only after "Count this copy".
   const counted = settings.usage_stats === "on" ? true : settings.usage_stats === "off" ? false : null;
-  const [step, setStep] = useState(0);
+  // Opened from the notice about OpenWren AI, the screens start on its step.
+  const [step, setStep] = useState(() => (useStore.getState().welcomeAt === "ai" ? AI_STEP : 0));
   const [sentShown, setSentShown] = useState(false);
   const had = useState(accounts.length)[0];
 
@@ -132,6 +169,43 @@ export function Onboarding() {
     if (dialog) return;
     void backend.signInProviders().then((p) => setOutlook(p.includes("microsoft")), () => {});
   }, [dialog]);
+  const aiOn = settings.ai_consent === "yes";
+  // OpenWren AI is started right here: the address just added is the account, and its code is read from the inbox.
+  const ai = useOpenWrenAi();
+  const ours = settings.ai_provider !== "own";
+  const [typedAddress, setAiAddress] = useState<string | null>(null);
+  const aiAddress = typedAddress ?? accounts[0]?.address ?? "";
+  const aiConnected = aiOn && ours && ai.signedIn && !!ai.account?.paid && ai.phase === "idle";
+  /** True on the screen that offers OpenWren AI, with its examples and plans. */
+  const aiOffer = step === AI_STEP && !aiConnected && ai.phase === "idle" && !(aiOn && !ours);
+  /** Switches the AI features on with OpenWren AI and mails the code: the one click the offer asks for. */
+  const startAi = (why: "trial" | "sign-in") => {
+    void setSetting("ai_consent", "yes");
+    void setSetting("ai_provider", "openwren");
+    // Signed in before, but the card step was left: go straight back to it.
+    if (ai.signedIn) void ai.subscribe();
+    else void ai.start(aiAddress, why);
+  };
+  /** Where the model runs: not chosen for the user, so the connected screen asks. */
+  const aiRegion = settings.ai_region === "us" || settings.ai_region === "eu" ? settings.ai_region : "";
+  /** Whether the text is shown before it is sent: asked too, so "on" here means the user said so. */
+  const aiPreview = settings.ai_preview === "on" || settings.ai_preview === "off" ? settings.ai_preview : "";
+  const leaveAi = () => {
+    // Left before it was connected: the AI features stay off, as they were.
+    if (ours && !aiConnected) {
+      ai.cancel();
+      if (aiOn) void setSetting("ai_consent", "no");
+    }
+    setStep(4);
+  };
+  const trialEnd = ai.account?.trialEnds
+    ? new Date(ai.account.trialEnds).toLocaleDateString("en-GB", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+      })
+    : null;
+
   const add = (kind: "google" | "microsoft" | "imap") => {
     preferAccountKind(kind);
     setDialog("add-account");
@@ -155,7 +229,7 @@ export function Onboarding() {
 
         {/* In a short window the page scrolls; the buttons below stay in view. */}
         <div className="-mr-4 flex min-h-0 flex-1 flex-col overflow-y-auto py-6 pr-4">
-          <div className="my-auto max-w-[460px]">
+          <div className={`my-auto ${aiOffer ? "max-w-[680px] lg:max-w-[1080px]" : "max-w-[460px]"}`}>
             {step === 0 && (
               <>
                 <h1 className="text-[34px] leading-tight text-ink">Mail that stays yours</h1>
@@ -317,7 +391,196 @@ export function Onboarding() {
               </>
             )}
 
-            {step === 3 && (
+            {step === AI_STEP && aiConnected && (
+              <>
+                <h1 className="text-[30px] leading-tight text-ink">OpenWren AI is on</h1>
+                <p className="mt-3 text-ink2">
+                  Signed in as <span className="selectable text-ink">{settings.ai_account}</span>.{" "}
+                  {trialEnd ? `Free until ${trialEnd}${ai.account?.plan && ai.account.period ? `, then ${planPrice(ai.account.plan, ai.account.period)}` : ""}.` : ""}
+                </p>
+                {/* Nothing is picked for the user: where their mail text is handled, and whether they check it first, are theirs to choose. */}
+                <Question
+                  title="Where should the model run?"
+                  text="Your mail text is handled there and is not kept."
+                  value={aiRegion}
+                  onChange={(where) => void setSetting("ai_region", where)}
+                  options={[
+                    ["eu", "Europe", ""],
+                    ["us", "United States", ""],
+                  ]}
+                />
+                <Question
+                  title="See the text before it is sent?"
+                  text="You can check what goes to the model each time."
+                  value={aiPreview}
+                  onChange={(show) => void setSetting("ai_preview", show)}
+                  options={[
+                    ["on", "Yes, show me first", ""],
+                    ["off", "No, just send it", ""],
+                  ]}
+                />
+              </>
+            )}
+
+            {step === AI_STEP && !aiConnected && ai.phase === "confirming" && (
+              <>
+                <h1 className="text-[30px] leading-tight text-ink">Confirming your address</h1>
+                <p className="mt-3 text-ink2">
+                  OpenWren AI mailed a code to <span className="selectable text-ink">{ai.email}</span> to check the address is yours. OpenWren reads that mail from your inbox here, so there is nothing
+                  to type.
+                </p>
+                <ol role="status" className="mt-7 flex flex-col gap-1.5">
+                  <li className="flex items-center gap-3.5 rounded-xl bg-canvas px-4 py-3.5 text-ink">
+                    <span aria-hidden="true" className="flex size-7 flex-none items-center justify-center rounded-full bg-soft text-brand">
+                      <IconCheck size={15} stroke={2.6} />
+                    </span>
+                    <span className="flex-1">Code mailed</span>
+                    <span className="text-[13px] text-ink2">Done</span>
+                  </li>
+                  <li className="flex items-center gap-3.5 rounded-xl border border-line bg-sel px-4 py-3.5 text-ink">
+                    <span aria-hidden="true" className="size-7 flex-none animate-spin rounded-full border-[3px] border-soft border-t-brand" />
+                    <span className="flex-1 font-semibold">Waiting for it to reach your inbox</span>
+                    <span className="text-[13px] text-ink2">A few seconds</span>
+                  </li>
+                  <li className="flex items-center gap-3.5 rounded-xl bg-canvas px-4 py-3.5 text-ink2">
+                    <span aria-hidden="true" className="size-7 flex-none rounded-full border-2 border-edge" />
+                    <span className="flex-1">Add your card on Polar's page, in your browser</span>
+                  </li>
+                </ol>
+                <p className="mt-5 text-[14px] text-ink2">
+                  Can you already see the mail?{" "}
+                  <button type="button" className="text-brand underline" onClick={ai.typeCode}>
+                    Type its code yourself
+                  </button>
+                </p>
+              </>
+            )}
+
+            {step === AI_STEP && !aiConnected && ai.phase === "code" && (
+              <>
+                <h1 className="text-[30px] leading-tight text-ink">{ai.readsInbox ? "Still waiting for the code" : "Type the code we mailed you"}</h1>
+                <p className="mt-3 mb-6 text-ink2">
+                  <AiCodeHint ai={ai} />
+                </p>
+                <AiCode ai={ai} />
+              </>
+            )}
+
+            {step === AI_STEP && !aiConnected && ai.phase === "card" && (
+              <>
+                <h1 className="text-[30px] leading-tight text-ink">Add your card in your browser</h1>
+                <p className="mt-3 text-ink2">
+                  Polar's payment page is open, with <span className="selectable text-ink">{settings.ai_account}</span> already filled in. When the card is in, OpenWren carries on by itself.
+                </p>
+                <ul className="mt-7 flex flex-col gap-1.5">
+                  {[
+                    ["Today", "Nothing is charged. The 3 free days start."],
+                    ["After 3 days", `${PLAN_NAMES[ai.plan]}: ${planPrice(ai.plan, ai.period)}, before tax, unless you cancelled.`],
+                    ["Sold by", "Polar, which handles the card and the tax. OpenWren never sees your card."],
+                  ].map(([name, text]) => (
+                    <li key={name} className="flex gap-2.5 rounded-xl bg-canvas px-4 py-3.5">
+                      <span className="w-[120px] flex-none font-semibold text-ink">{name}</span>
+                      <span className="text-ink2">{text}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p role="status" className="mt-5 flex items-center gap-2.5 text-[14px] text-ink2">
+                  <span aria-hidden="true" className="size-4 flex-none animate-spin rounded-full border-2 border-soft border-t-brand" />
+                  Waiting for the card.
+                  <button type="button" className="text-brand underline" disabled={ai.busy} onClick={() => void ai.subscribe()}>
+                    Open the payment page again
+                  </button>
+                </p>
+              </>
+            )}
+
+            {step === AI_STEP && !aiConnected && ai.phase === "idle" && aiOn && !ours && (
+              <>
+                <h1 className="text-[30px] leading-tight text-ink">The AI features are on</h1>
+                <p className="mt-3 text-ink2">They will use your own server and key, for free. Enter them in Settings, under AI, once your inbox is open. Nothing is sent until you have.</p>
+                <button type="button" className="mt-4 rounded-md py-1 text-[14px] text-ink2 underline hover:text-ink" onClick={() => void setSetting("ai_provider", "openwren")}>
+                  Use OpenWren AI instead
+                </button>
+              </>
+            )}
+
+            {aiOffer && (
+              <>
+                {/* Side by side in a wide window, so the whole offer shows without scrolling: what it does, then what it costs. */}
+                <div className="grid gap-x-10 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)] lg:items-center">
+                  <div>
+                    <h1 className="text-[30px] leading-tight text-ink">Let OpenWren do the writing</h1>
+                    <p className="mt-2 text-[16px] text-ink2">An AI assistant inside your mail. It is optional: the mail app stays free without it.</p>
+                    <div className="mt-5 grid grid-cols-3 gap-2.5">
+                      {(
+                        [
+                          [<IconList size={20} />, "Summarise", "A long conversation becomes a few lines.", "14 messages → 3 lines"],
+                          [<IconPencil size={20} />, "Write", "A short note becomes a full reply or a new mail.", "“yes, Thursday works”"],
+                          [<IconSparkles size={20} />, "Rewrite", "Select text and say what to change.", "“shorter and friendlier”"],
+                        ] as const
+                      ).map(([icon, name, text, example]) => (
+                        <div key={name} className="flex flex-col gap-2 rounded-[14px] border border-edge p-3.5">
+                          <div className="flex size-9 items-center justify-center rounded-[10px] bg-soft text-brand">{icon}</div>
+                          <div className="font-semibold text-ink">{name}</div>
+                          <div className="text-[14px] text-ink2">{text}</div>
+                          <div className="mt-auto rounded-lg bg-canvas px-2.5 py-1.5 text-[13px] text-ink">{example}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 text-[14px] text-ink">
+                      {["Sent only when you ask", "Personal information masked", "Nothing is stored", "Runs in the EU or the US"].map((point) => (
+                        <span key={point} className="flex gap-1.5">
+                          <IconCheck size={15} stroke={2.4} className="mt-[3px] flex-none text-brand" />
+                          {point}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex flex-col gap-3 rounded-[14px] border border-line bg-sel px-4 py-4">
+                      <div className="flex flex-wrap items-center gap-3">
+                        {!ai.signedIn && (
+                          <label className="flex min-w-[270px] flex-1 items-center gap-3">
+                            <span className="flex-none font-semibold text-ink">Try it with</span>
+                            <AiAddress value={aiAddress} onChange={setAiAddress} />
+                          </label>
+                        )}
+                        <PeriodSwitch period={ai.period} onChange={ai.setPeriod} />
+                      </div>
+                      <PlanCards plan={ai.plan} period={ai.period} onChange={ai.setPlan} className="grid-cols-2 lg:grid-cols-1" />
+                      <p className="text-[14px] text-ink">
+                        <strong className="font-semibold">Nothing to pay today.</strong> 3 days free.
+                      </p>
+                      {ai.result && !ai.result.ok && (
+                        <p className="selectable text-[13px] text-danger" role="alert">
+                          {ai.result.text}
+                        </p>
+                      )}
+                    </div>
+                    {!ai.signedIn && (
+                      <p className="mt-3 text-[14px] text-ink2">
+                        Already subscribed?{" "}
+                        <button type="button" className="text-brand underline disabled:opacity-60" disabled={ai.busy || !aiAddress.includes("@")} onClick={() => startAi("sign-in")}>
+                          Sign in
+                        </button>
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="mt-4 rounded-md py-1 text-[14px] text-ink2 underline hover:text-ink"
+                  onClick={() => {
+                    void setSetting("ai_consent", "yes");
+                    void setSetting("ai_provider", "own");
+                  }}
+                >
+                  Use your own AI server and key instead
+                </button>
+              </>
+            )}
+
+            {step === 4 && (
               <>
                 <div className="mb-5 flex size-14 items-center justify-center rounded-2xl bg-soft text-brand">
                   <IconCheck size={30} />
@@ -338,24 +601,6 @@ export function Onboarding() {
                     </div>
                   ))}
                 </div>
-                <div className="mt-7 flex items-start gap-3.5 rounded-2xl border border-edge px-4 py-4">
-                  <div className="flex size-10 flex-none items-center justify-center rounded-full bg-danger/10 text-danger">
-                    <IconHeart size={20} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-ink">OpenWren is free. Sponsors keep it that way.</div>
-                    <div className="mt-1 text-[13px] text-ink2">
-                      No ads and no data to sell. If OpenWren becomes your daily mail app, a few dollars a month pays for the time to fix bugs and for signed installers.
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void backend.openLink(SPONSOR_PAGE)}
-                      className="mt-3 inline-flex h-9 items-center gap-2 rounded-lg border border-edge px-3.5 text-[14px] text-ink hover:bg-hover"
-                    >
-                      <IconHeart size={16} className="text-danger" /> Sponsor on GitHub
-                    </button>
-                  </div>
-                </div>
               </>
             )}
           </div>
@@ -363,7 +608,12 @@ export function Onboarding() {
 
         <div className="flex flex-none items-center gap-4">
           {step > 0 && (
-            <button type="button" onClick={() => setStep(step - 1)} className="inline-flex h-11 items-center gap-2 rounded-xl px-3 text-ink2 hover:bg-hover">
+            // From the code and the card steps, Back is the offer again, where the plan can still be changed: not the screen before it.
+            <button
+              type="button"
+              onClick={() => (step === AI_STEP && !aiConnected && ai.phase !== "idle" ? ai.cancel() : setStep(step - 1))}
+              className="inline-flex h-11 items-center gap-2 rounded-xl px-3 text-ink2 hover:bg-hover"
+            >
               <IconArrowLeft size={18} /> Back
             </button>
           )}
@@ -384,7 +634,7 @@ export function Onboarding() {
             ))}
           {step === 2 && (
             <>
-              <Next onClick={() => setStep(3)} disabled={counted === null}>
+              <Next onClick={() => setStep(AI_STEP)} disabled={counted === null}>
                 Continue <IconArrowRight size={18} />
               </Next>
               {counted === null && (
@@ -394,7 +644,35 @@ export function Onboarding() {
               )}
             </>
           )}
-          {step === 3 && <Next onClick={finish}>Open my inbox</Next>}
+          {step === AI_STEP &&
+            (aiConnected || (aiOn && !ours) ? (
+              <>
+                <Next onClick={() => setStep(4)} disabled={aiConnected && !(aiRegion && aiPreview)}>
+                  Continue <IconArrowRight size={18} />
+                </Next>
+                {aiConnected && !(aiRegion && aiPreview) && (
+                  <span className="whitespace-nowrap text-[13px] text-ink3" role="status">
+                    Answer both to continue
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                {ai.phase === "idle" ? (
+                  <Next onClick={() => startAi("trial")} disabled={ai.busy || (!ai.signedIn && !aiAddress.includes("@"))}>
+                    {ai.busy ? "One moment…" : ai.signedIn ? "Add your card" : "Try it free for 3 days"} <IconArrowRight size={18} />
+                  </Next>
+                ) : (
+                  <Next onClick={() => {}} disabled>
+                    {ai.phase === "card" ? "Waiting for the card" : "Checking your address"}
+                  </Next>
+                )}
+                <button type="button" onClick={leaveAi} className="h-11 rounded-xl px-3 text-ink2 hover:bg-hover">
+                  Not now
+                </button>
+              </>
+            ))}
+          {step === 4 && <Next onClick={finish}>Open my inbox</Next>}
           <div className="ml-auto flex items-center gap-2" aria-label={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}>
             {STEPS.map((name, i) => (
               <span key={name} className={`h-1.5 rounded-full ${i === step ? "w-6 bg-brand" : "w-1.5 bg-edge"}`} />
@@ -403,7 +681,8 @@ export function Onboarding() {
         </div>
       </div>
 
-      <div className="hidden w-[44%] max-w-[560px] flex-none items-center justify-center bg-soft px-10 lg:flex">
+      {/* The offer needs the window's width: three examples and two plans side by side. */}
+      <div className={`hidden w-[44%] max-w-[560px] flex-none items-center justify-center bg-soft px-10 ${aiOffer ? "" : "lg:flex"}`}>
         <Preview />
       </div>
     </div>

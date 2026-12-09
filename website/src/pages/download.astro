@@ -9,27 +9,22 @@ const updates = RELEASE.selfUpdating
   : 'To update, download the new version and install it over the old one.';
 ---
 
-<Base fullTitle="Download OpenWren: free email client for Windows, Mac and Linux" description="Download OpenWren, a free, open-source email client, for Windows 10 and 11, macOS 11 or later, and Linux (apt, dnf, AppImage)." jsonLd={SOFTWARE_LD} narrow>
-  <h1>Download OpenWren for Windows, Mac and Linux</h1>
-  <p>OpenWren is a free, open-source email client for Windows, macOS and Linux. The current version is <strong>{RELEASE.version}</strong>. Choose your system.</p>
-
+<Base fullTitle="Download OpenWren: free email client for Windows, Mac and Linux" description="Download OpenWren, a free, open-source email client, for Windows 10 and 11, macOS 11 or later, and Linux (apt, dnf, AppImage)." jsonLd={SOFTWARE_LD}>
+  <section class="hero-center">
+    <h1>Download OpenWren</h1>
+    <p class="lead">Free and open source, for Windows, macOS and Linux. Version <strong>{RELEASE.version}</strong>, 14 MB.</p>
   <div class="os-switch" role="tablist" aria-label="Your system">
     <button type="button" role="tab" data-os="windows" aria-selected="false"><OsIcon os="windows" /> Windows</button>
     <button type="button" role="tab" data-os="macos" aria-selected="false"><OsIcon os="macos" /> macOS</button>
     <button type="button" role="tab" data-os="linux" aria-selected="true"><OsIcon os="linux" /> Linux</button>
   </div>
+  </section>
 
   <section class="os-panel" data-os="linux" id="linux" role="tabpanel" aria-label="Linux">
-    <p>
-      Pick the section for your distribution. The apt and dnf repositories deliver updates through your normal system
-      updates, and OpenWren tells you when a new version is out.
-    </p>
-    <p class="muted">
-      <a href="#apt">apt</a> · <a href="#dnf">dnf</a> · <a href="#appimage">AppImage</a> · <a href="#aur">AUR</a> ·
-      <a href="#uninstall">Uninstall</a> · <a href="#key">Signing key</a>
-    </p>
-
-  <h3 id="apt">Debian, Ubuntu and derivatives (apt)</h3>
+    <div class="grid-3 installs">
+      <div class="card">
+        <span class="pill">Updates with your system</span>
+        <h3 id="apt">Debian, Ubuntu and derivatives (apt)</h3>
     <p>1. Add the signing key.</p>
     <Command code="curl -fsSL https://packages.openwren.app/key.gpg | sudo tee /usr/share/keyrings/openwren.gpg > /dev/null" />
     <p>2. Add the repository.</p>
@@ -38,27 +33,26 @@ const updates = RELEASE.selfUpdating
     />
     <p>3. Install.</p>
     <Command code="sudo apt update && sudo apt install openwren" />
-
-    <h3 id="dnf">Fedora (dnf)</h3>
+      </div>
+      <div class="card">
+        <span class="pill">Updates with your system</span>
+        <h3 id="dnf">Fedora (dnf)</h3>
     <p>1. Add the repository.</p>
     <Command code="sudo dnf config-manager addrepo --from-repofile=https://packages.openwren.app/rpm/openwren.repo" />
     <p>2. Install.</p>
     <Command code="sudo dnf install openwren" />
-
-    <h3 id="appimage">AppImage</h3>
+      </div>
+      <div class="card">
+        <h3 id="appimage">AppImage</h3>
     <p>
       For any other distribution, download the
       <a href={RELEASE.appImage}>AppImage</a>, make the file executable and run it.
     </p>
+      </div>
+    </div>
 
-    <h3 id="aur">Arch Linux and Manjaro (AUR)</h3>
-    <p>
-      Install <a href="https://aur.archlinux.org/packages/openwren-bin">openwren-bin</a> from the AUR with your AUR
-      helper. The package is maintained by the community, not by the OpenWren project.
-    </p>
-    <Command code="yay -S openwren-bin" />
-
-    <h3 id="uninstall">Uninstall</h3>
+    <details class="fold" id="uninstall">
+      <summary><span>Uninstall<small>What to remove, including stored mail and passwords.</small></span></summary>
     <p>Remove the package with your package manager:</p>
     <Command code="sudo apt remove openwren" />
     <Command code="sudo dnf remove openwren" />
@@ -77,8 +71,9 @@ const updates = RELEASE.selfUpdating
       <code>libsecret</code> (Fedora). Without it, open "Passwords and Keys", search for "OpenWren" and delete the
       entries. Your mail stays on your mail servers; only the copy on this computer is deleted.
     </p>
-
-    <h3 id="key">Signing key</h3>
+    </details>
+    <details class="fold" id="key">
+      <summary><span>Signing key<small>The fingerprint, to check the packages.</small></span></summary>
     <p>
       The apt and dnf repositories are signed with the OpenWren GPG key. Before you trust the key, compare its
       fingerprint with the one below.
@@ -87,6 +82,7 @@ const updates = RELEASE.selfUpdating
     <p>To show the fingerprint of the key you downloaded:</p>
     <Command code="gpg --show-keys --with-fingerprint /usr/share/keyrings/openwren.gpg" />
     <p>More about signing is on the <a href="/security/">security page</a>.</p>
+    </details>
   </section>
 
   <section class="os-panel" data-os="macos" id="macos" role="tabpanel" aria-label="macOS">
@@ -111,7 +107,8 @@ const updates = RELEASE.selfUpdating
     <Command code="xattr -cr /Applications/OpenWren.app" />
     <p>{updates}</p>
 
-    <h3>Uninstall</h3>
+    <details class="fold">
+      <summary><span>Uninstall<small>What to remove, including stored mail and passwords.</small></span></summary>
     <p>Quit OpenWren and drag it from Applications to the Trash. To remove your data as well:</p>
     <p>1. The downloaded mail, search index, drafts and settings (the encrypted database).</p>
     <Command code={'rm -rf ~/Library/Application\\ Support/org.openwren.app'} />
@@ -120,6 +117,7 @@ const updates = RELEASE.selfUpdating
       entries.
     </p>
     <p>3. Start at login: System Settings, General, Login Items; remove OpenWren.</p>
+    </details>
   </section>
 
   <section class="os-panel" data-os="windows" id="windows" role="tabpanel" aria-label="Windows">
@@ -140,7 +138,8 @@ const updates = RELEASE.selfUpdating
     </ol>
     <p>{updates}</p>
 
-    <h3>Uninstall</h3>
+    <details class="fold">
+      <summary><span>Uninstall<small>What to remove, including stored mail and passwords.</small></span></summary>
     <p>Quit OpenWren, then remove it in Settings, Apps, Installed apps. To remove your data as well:</p>
     <p>1. The downloaded mail, search index, drafts and settings (the encrypted database). In PowerShell:</p>
     <Command code={'Remove-Item -Recurse -Force "$env:APPDATA\\org.openwren.app"'} />
@@ -148,17 +147,27 @@ const updates = RELEASE.selfUpdating
       2. The account passwords and the database key: open Credential Manager, Windows Credentials, and remove the
       entries that start with "OpenWren".
     </p>
+    </details>
   </section>
 
   <p class="muted checks">
     Checksums of the AppImage and the macOS and Windows files: <a href={RELEASE.checksums}>SHA256SUMS</a>.
   </p>
 
-  <h2 id="source">Build from source</h2>
-  <p>
-    The source code and build instructions are in the <a href={REPO_URL}>repository</a>. You need Node.js with pnpm,
-    Rust, and on Linux Tauri's system libraries.
-  </p>
+  <section class="band center">
+    <h2>Then, three steps</h2>
+    <ol class="steps across">
+      <li><strong>Add your mail</strong><span>Gmail, Outlook or any IMAP account.</span></li>
+      <li><strong>Pick your look</strong><span>Theme, text size and time format.</span></li>
+      <li><strong>Try the AI, 3 days free</strong><span>Or skip it. The mail app is free. <a href="/ai/">How it works</a></span></li>
+    </ol>
+  </section>
+
+  <details class="fold source" id="source">
+    <summary><span>Build from source<small>Node.js with pnpm, Rust, and on Linux Tauri's system libraries.</small></span></summary>
+    <p>The source code and build instructions are in the <a href={REPO_URL}>repository</a>.</p>
+  </details>
+  <p class="muted">Coming from another mail program? See <a href="/compare/">how OpenWren compares</a>.</p>
 </Base>
 
 <script>
@@ -175,7 +184,10 @@ const updates = RELEASE.selfUpdating
     const target = location.hash.slice(1);
     if (names.includes(target)) return target;
     // A link to a section inside a panel, such as #apt, opens that panel.
-    const inside = target ? document.getElementById(target)?.closest<HTMLElement>('.os-panel') : null;
+    const section = target ? document.getElementById(target) : null;
+    // A folded section that is linked to opens.
+    if (section instanceof HTMLDetailsElement) section.open = true;
+    const inside = section?.closest<HTMLElement>('.os-panel') ?? null;
     return inside?.dataset.os ?? null;
   }
   const agent = navigator.userAgent;
@@ -189,6 +201,25 @@ const updates = RELEASE.selfUpdating
 </script>
 
 <style>
+  .installs {
+    align-items: start;
+    margin-bottom: 32px;
+  }
+  .installs .card h3 {
+    margin-top: 0;
+  }
+  .installs .card p {
+    color: var(--text);
+  }
+  .steps.across {
+    text-align: left;
+  }
+  .source {
+    margin-top: 48px;
+  }
+  .os-panel {
+    margin-top: 32px;
+  }
   .os-switch {
     display: inline-flex;
     gap: 4px;

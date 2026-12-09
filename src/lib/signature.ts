@@ -5,6 +5,29 @@ export const SIGNATURE_CID = "signature-image";
 
 export const hasPicture = (s: SavedSignature) => s.image !== "" && s.layout !== "text";
 
+/** True when a signature has something to show: a picture, or text. One that is empty takes no room under a message. */
+export function signatureShows(s: SavedSignature): boolean {
+  return hasPicture(s) || hasText(s.html);
+}
+
+/**
+ * True when HTML has a visible character outside its tags (spaces and &nbsp; do not count).
+ * It only looks: the HTML is not changed or rendered here, so nothing is "cleaned" that could be shown.
+ */
+function hasText(html: string): boolean {
+  let inTag = false;
+  for (let i = 0; i < html.length; i++) {
+    const c = html[i];
+    if (c === "<") inTag = true;
+    else if (c === ">") inTag = false;
+    else if (!inTag) {
+      if (html.startsWith("&nbsp;", i)) i += "&nbsp;".length - 1;
+      else if (!/\s/.test(c)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * A signature as HTML. With a picture it is laid out with a table, the one
  * layout every mail program shows the same way. `src` is where the picture

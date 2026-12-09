@@ -1,13 +1,18 @@
 import { create } from "zustand";
 import { backend, errorText } from "./backend";
 import type { UpdateAvailable } from "./backend";
+import { FORWARD_MARK, quotedTail, tookText } from "./lib/ai";
 import { longTime, useTwelveHourClock } from "./lib/dates";
 import { parseMailto } from "./lib/mailto";
-import { cleanMail } from "./lib/privacy";
 import { SIGNATURE_CID, hasPicture, signatureHtml } from "./lib/signature";
-import { whatsNew } from "./lib/whatsNew";
+import { HIGHLIGHTS } from "./lib/highlights";
+import { highlightFor, whatsNew } from "./lib/whatsNew";
 import type { WhatsNew } from "./lib/whatsNew";
 import type {
+  AiAnswer,
+  AiPreview,
+  AiRequestInput,
+  AiSent,
   Account,
   Draft,
   Flags,
@@ -25,7 +30,7 @@ import type {
 export type Tab = "focused" | "other";
 /** Narrows a folder's list to unread or flagged mail. */
 export type Only = "all" | "unread" | "flagged" | "other";
-export type SettingsPage = "accounts" | "signatures" | "mail" | "sync" | "appearance" | "privacy" | "rules" | "notifications" | "startup" | "about" | "sponsor";
+export type SettingsPage = "accounts" | "signatures" | "mail" | "sync" | "appearance" | "privacy" | "ai" | "rules" | "notifications" | "startup" | "about" | "sponsor";
 
 export interface Toast {
   id: number;
@@ -87,6 +92,8 @@ interface State {
   editingAccount: Account | null;
   /** True while the first-run welcome screens are showing. */
   welcome: boolean;
+  /** The step the welcome screens open on, when it is not the first. */
+  welcomeAt: "ai" | null;
   /** The message whose source (headers and raw text) is being inspected, if any. */
   sourceOf: number | null;
   settingsPage: SettingsPage;
@@ -101,6 +108,14 @@ interface State {
   update: UpdateAvailable | null;
   /** What changed, shown once after OpenWren was updated, until it is closed. */
   whatsNew: WhatsNew | null;
+  /** The text about to go to a model, shown until the user sends it or cancels. */
+  sendPreview: (AiPreview & { answer: (text: string | null) => void }) | null;
+  /** A past request with the text that was sent, while it is being read. */
+  sentShown: AiSent | null;
+  /** Messages that carry a warning but which the user let the AI features work on, until the app is closed. */
+  aiAllowed: number[];
+  /** A question asked of the mailbox, with its answer once that has arrived. The list shows its sources. */
+  answer: { question: string; busy: boolean; result: AiAnswer | null } | null;
   /** User preferences, as stored (all strings). */
   settings: Record<string, string>;
 
@@ -166,10 +181,22 @@ interface State {
   /** Ask one account to try again now, after a failed sync. */
   retryAccount: (id: number) => Promise<void>;
   showSource: (id: number | null) => void;
-  setWelcome: (on: boolean) => void;
+  /** Shows or leaves the welcome screens. With "ai" they open on the step that offers OpenWren AI. */
+  setWelcome: (on: boolean, at?: "ai") => void;
   showToast: (text: string, action?: Toast["action"], sendsAt?: number) => void;
   dismissToast: () => void;
   dismissWhatsNew: () => void;
+  /** Asks a model, after showing the text when that is switched on. Null when the user cancelled. */
+  runAi: (request: AiRequestInput) => Promise<AiAnswer | null>;
+  /** Opens the text of a past request. */
+  showSent: (requestId: number) => Promise<void>;
+  closeSent: () => void;
+  /** Lets the AI features work on one message although it carries a warning. */
+  allowAi: (messageId: number) => void;
+  /** Answers a question from the mail that matches it. */
+  ask: (question: string) => Promise<void>;
+  /** Back to an ordinary search for the same words. */
+  closeAnswer: () => void;
 }
 
 export const noFilters: SearchFilters = { accountId: null, hasAttachment: false, date: "any", after: null, before: null };
@@ -177,7 +204,6 @@ export const noFilters: SearchFilters = { accountId: null, hasAttachment: false,
 // Only the latest request of each kind may write its result.
 let listRequest = 0;
 let detailRequest = 0;
-let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let toastId = 0;
@@ -225,33 +251,36 @@ const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 const plural = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
 
-/** The original message as it is quoted under a reply or forward. */
-function quoteOf(m: MessageDetail, forward: boolean): string {
-  const when = longTime(new Date(m.date * 1000), new Date());
-  // Quoted mail is sent on to others: leave the trackers out of it.
-  const body = m.html ? cleanMail(m.html).html : `<p>${escapeHtml(m.plain).replace(/\n/g, "<br>")}</p>`;
-  const intro = forward
-    ? `<p>---------- Forwarded message ----------<br>From: ${escapeHtml(m.fromName)} &lt;${escapeHtml(m.fromAddress)}&gt;<br>Date: ${when}<br>Subject: ${escapeHtml(m.subject)}<br>To: ${escapeHtml(m.to)}</p>`
-    : `<p>On ${when}, ${escapeHtml(m.fromName)} wrote:</p>`;
-  return `${intro}<blockquote style="margin:0 0 0 8px;padding-left:10px;border-left:3px solid #e3e6ea">${body}</blockquote>`;
+/** A message's text as plain paragraphs the writer can edit. */
+function textParagraphs(m: MessageDetail): string {
+  // A message with only an HTML part still has its text: the engine derives it.
+  const text = m.plain.trim() || new DOMParser().parseFromString(m.html ?? "", "text/html").body.textContent?.trim() || "";
+  return text
+    .split(/\n{2,}/)
+    .map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+}
+
+/** The full date: "Today" would be wrong by the time the mail is read. */
+const fullDate = (m: MessageDetail) => new Date(m.date * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/**
+ * The message being answered, quoted as text under the reply: who wrote it and when, then
+ * its text. It goes into the editor, so the writer can shorten it, answer between its lines
+ * or remove it before sending.
+ */
+function quotedText(m: MessageDetail): string {
+  return `<p>On ${fullDate(m)}, ${escapeHtml(m.fromName || m.fromAddress)} wrote:</p><blockquote>${textParagraphs(m)}</blockquote>`;
 }
 
 /**
  * A message as text the writer can edit, for forwarding: who sent it and when,
- * then its text as plain paragraphs. Unlike a reply's quote this goes into the
- * editor, so it can be shortened or corrected before it is sent on.
+ * then its text as plain paragraphs. It goes into the editor, so it can be
+ * shortened or corrected before it is sent on.
  */
 function forwardedText(m: MessageDetail): string {
-  // The full date: "Today" would be wrong by the time the forward is read.
-  const when = new Date(m.date * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  // A message with only an HTML part still has its text: the engine derives it.
-  const text = m.plain.trim() || new DOMParser().parseFromString(m.html ?? "", "text/html").body.textContent?.trim() || "";
-  const paragraphs = text
-    .split(/\n{2,}/)
-    .map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, "<br>")}</p>`)
-    .join("");
   const from = m.fromName && m.fromName !== m.fromAddress ? `${escapeHtml(m.fromName)} &lt;${escapeHtml(m.fromAddress)}&gt;` : escapeHtml(m.fromAddress);
-  return `<p>---------- Forwarded message ----------<br>From: ${from}<br>Date: ${when}<br>Subject: ${escapeHtml(m.subject)}<br>To: ${escapeHtml(m.to)}</p>${paragraphs}`;
+  return `<p>${FORWARD_MARK}<br>From: ${from}<br>Date: ${fullDate(m)}<br>Subject: ${escapeHtml(m.subject)}<br>To: ${escapeHtml(m.to)}</p>${textParagraphs(m)}`;
 }
 
 const prefixed = (prefix: string, subject: string) => (new RegExp(`^${prefix}:`, "i").test(subject) ? subject : `${prefix}: ${subject}`);
@@ -264,15 +293,16 @@ export function replyRecipients(m: MessageDetail, everyone: boolean, own: string
   return { to: [sender, notMe(m.toAddresses)].filter(Boolean).join(", "), cc: notMe(m.ccAddresses) };
 }
 
-/** A reply to the sender of `m`, with nothing typed yet. */
+/** A reply to the sender of `m`, with nothing typed yet: an empty line, and the message quoted under it. */
 export function replyDraft(m: MessageDetail): Draft {
   return {
     accountId: m.accountId,
     ...replyRecipients(m, false, ""),
     bcc: "",
     subject: prefixed("Re", m.subject),
-    html: "",
-    quote: quoteOf(m, false),
+    html: `<p></p>${quotedText(m)}`,
+    // Replies saved by earlier versions keep their quote here, apart from the text.
+    quote: "",
     inReplyTo: m.messageIdHeader,
     references: [m.references, m.messageIdHeader].filter(Boolean).join(" ") || null,
     replyTo: { id: m.id, date: m.date, from: m.fromAddress },
@@ -291,7 +321,12 @@ export const useStore = create<State>((set, get) => {
   /** Load the list for the current folder, tab and search. */
   async function loadList(keepLength: boolean) {
     const request = ++listRequest;
-    const { query, filters } = get();
+    const { query, filters, answer } = get();
+    // An answered question lists the messages the answer came from.
+    if (answer?.result && answer.question === query.trim()) {
+      set({ items: answer.result.sources, pinned: [], hasMore: false });
+      return;
+    }
     if (query.trim()) {
       const items = await backend.search(query, filters);
       if (request === listRequest) set({ items, pinned: [], hasMore: false });
@@ -383,6 +418,7 @@ export const useStore = create<State>((set, get) => {
     editingAccount: null,
     sourceOf: null,
     welcome: false,
+    welcomeAt: null,
     settingsPage: "accounts",
     progress: {},
     toast: null,
@@ -392,6 +428,10 @@ export const useStore = create<State>((set, get) => {
     systemFont: { family: "", light: false },
     update: null,
     whatsNew: null,
+    sendPreview: null,
+    sentShown: null,
+    aiAllowed: [],
+    answer: null,
 
     init: async () => {
       if (started) return; // React's strict mode runs effects twice in development
@@ -410,17 +450,18 @@ export const useStore = create<State>((set, get) => {
       void info.then((i) => i && set({ systemFont: { family: i.systemFont, light: i.systemFontLight } }));
       await Promise.all([get().refresh(), get().loadPreferences()]);
       // A first start (no account yet, welcome never finished) opens on the welcome screens.
-      const firstStart = get().accounts.length === 0 && get().settings.onboarded !== "yes";
+      // In the browser preview, "?welcome" shows the welcome screens although the sample has accounts.
+      const firstStart = (get().accounts.length === 0 && get().settings.onboarded !== "yes") || (!backend.real && location.search.includes("welcome"));
       set({ ready: true, welcome: firstStart });
       // An installation with accounts never sees the welcome screen. Record it as done:
       // the usage count waits for that.
       if (!firstStart && get().settings.onboarded !== "yes") void get().setSetting("onboarded", "yes");
       // After an update, say what is new. The preview has no version: add ?whatsnew to see it.
-      const version = (await info)?.version ?? (!backend.real && location.search.includes("whatsnew") ? "0.1.4" : null);
+      const version = (await info)?.version ?? (!backend.real && location.search.includes("whatsnew") ? "0.2.0" : null);
       if (version) {
         const seen = backend.real ? (get().settings.seen_version ?? null) : "0.1.3";
         const news = whatsNew(version, seen, firstStart);
-        if (news) set({ whatsNew: news });
+        if (news) set({ whatsNew: { ...news, highlight: highlightFor(version, seen, HIGHLIGHTS) } });
         else if (seen !== version) void get().setSetting("seen_version", version);
       }
       // Two frames later the first list is on screen; the engine may be timing that.
@@ -444,7 +485,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     loadPreferences: async () => {
-      const keys = ["theme", "density", "body_days", "notifications", "undo_seconds", "google_client_id", "google_client_secret", "microsoft_client_id", "block_trackers", "phishing_warnings", "brand_logos", "close_to_tray", "start_at_login", "focused_inbox", "image_senders", "blocked_senders", "font", "text_size", "time_format", "onboarded", "usage_stats", "update_check", "thread_collapsed", "seen_version"];
+      const keys = ["theme", "density", "body_days", "notifications", "undo_seconds", "google_client_id", "google_client_secret", "microsoft_client_id", "block_trackers", "phishing_warnings", "brand_logos", "close_to_tray", "start_at_login", "focused_inbox", "image_senders", "blocked_senders", "font", "text_size", "time_format", "onboarded", "usage_stats", "update_check", "thread_collapsed", "seen_version", "ai_consent", "ai_provider", "ai_region", "ai_account", "ai_trial_notice", "ai_memory", "ai_server", "ai_model", "ai_summaries", "ai_write", "ai_write_open", "ai_ask", "ai_preview", "ai_timing", "ai_thinking", "ai_never_send"];
       const [signatures, signatureDefaults, values] = await Promise.all([
         backend.listSignatures(),
         backend.signatureDefaults(),
@@ -542,10 +583,11 @@ export const useStore = create<State>((set, get) => {
       if (next) void get().selectMessage(next.id);
     },
 
+    // The search box waits for a pause in typing before it calls this, so the search starts at once.
     setQuery: (query) => {
       const wasSearching = get().query.trim() !== "";
-      set({ query });
-      clearTimeout(searchTimer);
+      // Other words are another search: the answer to the earlier question goes.
+      set(get().answer?.question === query.trim() ? { query } : { query, answer: null });
       if (!query.trim()) {
         if (wasSearching) {
           set({ filters: noFilters, messageId: null, selected: [], detail: null, thread: [], items: [], pinned: [] });
@@ -553,7 +595,7 @@ export const useStore = create<State>((set, get) => {
         }
         return;
       }
-      searchTimer = setTimeout(() => void loadList(false), 150);
+      void loadList(false);
     },
 
     setFilters: (change) => {
@@ -764,7 +806,10 @@ export const useStore = create<State>((set, get) => {
       // A signature picture travels inside the message, so it shows without "load images".
       const picture = signature && hasPicture(signature);
       const signed = signature && signatureHtml(signature, picture ? `cid:${SIGNATURE_CID}` : undefined);
-      const html = [draft.html, signed && `<br><div>${signed}</div>`, draft.quote && `<br>${draft.quote}`].filter(Boolean).join("");
+      // The signature closes the user's own text: above a quoted or forwarded message, not under it.
+      const tail = quotedTail(draft.html);
+      const own = draft.html.slice(0, draft.html.length - tail.length);
+      const html = [own, signed && `<br><div>${signed}</div>`, tail, draft.quote && `<br>${draft.quote}`].filter(Boolean).join("");
       const id = await backend.sendMessage({
         accountId: draft.accountId,
         to: draft.to,
@@ -797,7 +842,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     showSource: (sourceOf) => set({ sourceOf }),
-    setWelcome: (welcome) => set({ welcome, dialog: null }),
+    setWelcome: (welcome, at) => set({ welcome, welcomeAt: at ?? null, dialog: null }),
 
     setDialog: (dialog, page) => set((s) => ({ dialog, settingsPage: page ?? s.settingsPage })),
 
@@ -824,6 +869,67 @@ export const useStore = create<State>((set, get) => {
     dismissToast: () => {
       clearTimeout(toastTimer);
       set({ toast: null });
+    },
+
+    runAi: async (request) => {
+      /** Sends the request, after showing its text first when the user wants that. */
+      const send = async () => {
+        if (get().settings.ai_preview !== "off") {
+          const preview = await backend.aiPreview(request);
+          // A held-back request has nothing to show; the engine lists it and says why.
+          if (!preview.held) {
+            // The text as it is sent: possibly changed in the preview, or null when cancelled.
+            const text = await new Promise<string | null>((answer) => set({ sendPreview: { ...preview, answer } }));
+            set({ sendPreview: null });
+            if (text === null) return null;
+            return backend.aiRun(request, text === preview.text ? undefined : text);
+          }
+        }
+        return backend.aiRun(request);
+      };
+      const answer = await send();
+      // For comparing models: how long this answer took, said as soon as it is here.
+      if (answer?.tookMs != null && get().settings.ai_timing === "on") get().showToast(`The model answered in ${tookText(answer.tookMs)}.`);
+      return answer;
+    },
+
+    showSent: async (requestId) => {
+      try {
+        const sent = await backend.aiRequest(requestId);
+        if (sent) set({ sentShown: sent });
+        else get().showToast("That request is older than 30 days, so its text is no longer kept.");
+      } catch (e) {
+        get().showToast(errorText(e));
+      }
+    },
+
+    closeSent: () => set({ sentShown: null }),
+    allowAi: (messageId) => set({ aiAllowed: [...get().aiAllowed, messageId] }),
+
+    ask: async (question) => {
+      const asked = question.trim();
+      if (!asked) return;
+      get().closeMessage();
+      set({ query: asked, answer: { question: asked, busy: true, result: null } });
+      let result: AiAnswer | null = null;
+      try {
+        // First the question alone, so the model can say what to search for; then the search, here.
+        const plan = await backend.aiPlan(asked);
+        if (get().answer?.question !== asked) return;
+        result = await get().runAi({ kind: "ask", question: asked, plan });
+      } catch (e) {
+        get().showToast(errorText(e));
+      }
+      // Another question, or a search, may have replaced this one while it was out.
+      if (get().answer?.question !== asked) return;
+      if (!result) return get().closeAnswer();
+      set({ answer: { question: asked, busy: false, result } });
+      await loadList(false);
+    },
+
+    closeAnswer: () => {
+      set({ answer: null });
+      void loadList(false);
     },
 
     dismissWhatsNew: () => {

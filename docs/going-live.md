@@ -67,6 +67,17 @@ Today Gmail works for everyone through an app password. One-click "Sign in with 
 
 Until approval, a project in "Testing" allows at most 100 named test users and their sign-in expires every week.
 
+## OpenWren AI (the paid service)
+
+The code is in [service/](../service/README.md). Before it opens:
+
+1. **Polar:** the organisation, four products, each with a 3-day trial (OpenWren AI at $9 a month and at $99 a year, OpenWren AI Plus at $20 a month and at $199 a year; their ids go in `wrangler.toml`), an access token and the webhook to `https://ai.openwren.app/webhooks/polar`. Send the account for review early: Polar reviews AI products and may refuse.
+2. **OpenRouter:** the Business plan (its regional addresses need it), zero data retention enforced for Anthropic models in the privacy settings, credits with auto top-up or an alarm, and one API key per environment with a spending limit.
+3. **Cloudflare:** the D1 database in the EU jurisdiction, the Workers Paid plan, the `ai.openwren.app` domain, and `openwren.app` onboarded under Email Service, Email Sending for the code mails.
+4. Work through "Not yet confirmed against the real services" in the service's README.
+5. **Google:** the service relays mail text, so point 4 under "Gmail sign-in for everyone" no longer holds for people who use OpenWren AI with a Google account. Decide whether the service is offered for Google accounts from the start, and say what it does in the verification submission.
+6. Replace the draft on `ai.openwren.app/terms` with real terms.
+
 ## Before making the repository public
 
 - Check the name once more: another project uses "openwren" for an AI assistant bot (GitHub `openwrenai/openwren`, npm `openwren`). Consider registering the name as a trademark; see [TRADEMARKS.md](../TRADEMARKS.md).

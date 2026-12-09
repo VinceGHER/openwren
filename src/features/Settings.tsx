@@ -1,4 +1,4 @@
-import { IconAlertCircle, IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPencil, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconAlertCircle, IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPencil, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconWand, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import logo from "../../src-tauri/icons/128x128.png";
 import { backend, errorText } from "../backend";
@@ -13,6 +13,7 @@ import type { SettingsPage } from "../store";
 import type { Rule, SavedSignature } from "../types";
 import { statusText } from "./FolderPane";
 import { imageSenders } from "./HtmlBody";
+import { AiSettings, AiSwitch } from "./ai/AiSettings";
 
 const pages: [SettingsPage, string, typeof IconBell][] = [
   ["accounts", "Accounts", IconUserCircle],
@@ -21,6 +22,7 @@ const pages: [SettingsPage, string, typeof IconBell][] = [
   ["sync", "Sync and storage", IconCloudDownload],
   ["appearance", "Appearance", IconPalette],
   ["privacy", "Privacy", IconShieldLock],
+  ["ai", "AI", IconWand],
   ["rules", "Rules", IconFilter],
   ["notifications", "Notifications", IconBell],
   ["startup", "Startup and tray", IconPower],
@@ -1047,6 +1049,7 @@ const content: Record<SettingsPage, () => React.ReactNode> = {
   sync: Sync,
   appearance: Appearance,
   privacy: Privacy,
+  ai: AiSettings,
   rules: Rules,
   notifications: Notifications,
   startup: Startup,
@@ -1086,6 +1089,7 @@ export function Settings() {
         <div className="min-w-0 flex-1 overflow-y-auto px-6 py-4">
           <div className="mb-3 flex items-center">
             <h2 className="text-base font-semibold">{pages.find((p) => p[0] === page)?.[1]}</h2>
+            {page === "ai" && <AiSwitch />}
             <IconButton label="Close settings" className="ml-auto" onClick={close}>
               <IconX size={20} />
             </IconButton>

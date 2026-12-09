@@ -6,10 +6,37 @@ export interface Release {
   changes: string[];
 }
 
+/**
+ * One change worth showing instead of listing: a short film of it, a few sentences, and a
+ * button that takes the user to it. The version is the one it came with.
+ */
+export interface Highlight {
+  version: string;
+  title: string;
+  /** Read in about 15 seconds: around 40 words. */
+  text: string;
+  /** A silent film of the feature, 10 seconds at most, that plays in a loop. */
+  film: string;
+  /** What the film shows, for someone who cannot see it. */
+  filmSays: string;
+  /** Where the button leads. "ai-welcome": the welcome screen that offers OpenWren AI. */
+  action: "ai-welcome";
+  button: string;
+}
+
 /** What to tell the user after an update: the version now running and what is new in it. */
 export interface WhatsNew {
   version: string;
   changes: string[];
+  /** Shown in place of the list when one of the versions passed has one. */
+  highlight?: Highlight;
+}
+
+/** The newest highlight among the versions after `seen`, up to `current`. As for the list, a missing `seen` means the running version only. */
+export function highlightFor(current: string, seen: string | null, all: Highlight[]): Highlight | undefined {
+  return all
+    .filter((h) => compare(h.version, current) <= 0 && (seen === null ? h.version === current : compare(h.version, seen) > 0))
+    .sort((a, b) => compare(b.version, a.version))[0];
 }
 
 /** Read the "## 1.2.3" sections of the changelog and their "- " lines, in the order written. */

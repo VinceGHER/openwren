@@ -153,6 +153,12 @@ button {
   outline: 2px solid var(--line);
   outline-offset: 1px;
 }
+/* A text field that shows its focus another way (a ring on its box, a coloured border) asks for
+   no outline with "outline-none". Tailwind's classes sit in a layer below the rule above, so the
+   class alone would lose to it: say it again here. */
+.outline-none:focus-visible {
+  outline: none;
+}
 
 ::-webkit-scrollbar {
   width: 10px;

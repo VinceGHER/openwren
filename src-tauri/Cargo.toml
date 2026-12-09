@@ -1,6 +1,6 @@
 [package]
 name = "openwren"
-version = "0.1.12"
+version = "0.2.0"
 description = "An open-source desktop mail client"
 license = "Apache-2.0"
 edition = "2021"
@@ -40,6 +40,11 @@ sha2 = "0.10.9"
 base64 = "0.23.1"
 getrandom = "0.3.4"
 reqwest = { version = "0.13.3", default-features = false, features = ["rustls-no-provider", "form", "json"] }
+# What is masked before text goes to a model (guard.rs): patterns, a check that a phone
+# number is a real one, and a fast search for the names the mailbox already knows.
+regex = "1.13.1"
+phonenumber = "0.3.10"
+aho-corasick = "1.1.5"
 tauri-plugin-notification = "2.4.0"
 tauri-plugin-single-instance = "2.4.5"
 # Installs signed updates where the system has no package manager for it (AppImage, Windows, macOS).

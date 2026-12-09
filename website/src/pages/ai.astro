@@ -1,0 +1,150 @@
+---
+import Base from '../layouts/Base.astro';
+import Icon from '../components/Icon.astro';
+import OsIcon from '../components/OsIcon.astro';
+---
+
+<Base
+  fullTitle="AI in your mail, kept private · OpenWren"
+  description="OpenWren's AI writes a reply from a few words, rewrites your text and sums up conversations. Sent only when you ask, details masked, nothing stored. From $9 a month, or free with your own model."
+>
+  <section class="hero-split">
+    <div>
+      <h1>AI in your mail, kept private</h1>
+      <p class="lead">It writes, rewrites and sums up. It sees only what you ask about, with personal details masked.</p>
+      <div class="actions"><a class="button" href="/download/">Download and try 3 days free</a></div>
+      <p class="muted small">Then $9 a month, or free with a model of your own.</p>
+    </div>
+    <figure class="frame">
+      <video autoplay muted loop playsinline preload="metadata" poster="/screens/ai-poster.jpg" width="1600" height="1000" aria-label="A short note becomes a full reply, one sentence of it is made shorter, and the conversation is summed up in one line.">
+        <source src="/screens/ai.webm" type="video/webm" />
+        <source src="/screens/ai.mp4" type="video/mp4" />
+      </video>
+    </figure>
+  </section>
+
+  <section class="section">
+    <h2>What it does</h2>
+    <div class="grid-3">
+      <div class="card pic">
+        <img src="/screens/ai-write.jpg" width="850" height="330" loading="lazy" alt="A note and the reply it became" />
+        <div><span class="pill">Write</span><h3>A few words become a reply</h3><p>Type what you mean and get a full draft in your own tone.</p></div>
+      </div>
+      <div class="card pic">
+        <img src="/screens/ai-rewrite.jpg" width="850" height="330" loading="lazy" alt="A sentence struck through with its shorter version beside it" />
+        <div><span class="pill">Rewrite</span><h3>Change a sentence by saying how</h3><p>See the new text beside the old before you keep it.</p></div>
+      </div>
+      <div class="card pic">
+        <img src="/screens/ai-summary.jpg" width="850" height="330" loading="lazy" alt="A one-line summary above a message" />
+        <div><span class="pill">Summarise</span><h3>A long conversation in one line</h3><p>What it says, and what is asked of you.</p></div>
+      </div>
+    </div>
+    <p class="muted">It also learns how you write: short notes kept on your computer, which you can read, delete or switch off.</p>
+  </section>
+
+  <section class="band quiet">
+    <h2>What happens to your mail</h2>
+    <div class="flow">
+      <div class="step">
+        <h3>1. Your computer</h3>
+        <ul class="ticks"><li>Only the message you ask about</li><li>Names, addresses and numbers masked</li><li>You can read the text first</li></ul>
+      </div>
+      <span class="arrow"><Icon name="arrow" size={28} /></span>
+      <div class="step ours">
+        <h3>2. OpenWren AI</h3>
+        <ul class="ticks"><li>Passes the text on</li><li>Stores no request and no answer</li><li>Open source, like the app</li></ul>
+      </div>
+      <span class="arrow"><Icon name="arrow" size={28} /></span>
+      <div class="step">
+        <h3>3. The model</h3>
+        <ul class="ticks"><li>Runs in the EU or the US, your choice</li><li>Keeps nothing</li><li>Never trains on it</li></ul>
+      </div>
+    </div>
+    <div class="masking">
+      <div><small>What you see</small>Hi <strong>Mona Kane</strong>, call me on <strong>+44 20 7946 0958</strong> about card <strong>4111 1111 1111 1111</strong>.</div>
+      <span class="arrow"><Icon name="arrow" size={24} /></span>
+      <div><small>What is sent</small>Hi <mark>[NAME_1]</mark>, call me on <mark>[PHONE_1]</mark> about card <mark>[CARD_1]</mark>.</div>
+    </div>
+    <ul class="ticks grid-2">
+      <li>Never sent: sign-in codes, encrypted mail, mail with a warning, and anything on your never-send list</li>
+      <li>Settings lists every request of the last 30 days with the exact text that left</li>
+    </ul>
+    <p class="muted small">With your own model server the text goes straight from your computer to that server, without passing through OpenWren. The <a href="/privacy/#the-optional-ai-features">privacy page</a> has the full account.</p>
+  </section>
+
+  <section class="section">
+    <h2>Plans</h2>
+    <div class="grid-3">
+      <div class="plan main">
+        <h3>OpenWren AI</h3>
+        <p class="price"><strong>$9</strong> a month, or $99 a year</p>
+        <ul class="ticks"><li>Write, rewrite, summarise, memory</li><li>Enough for everyday mail</li><li>Nothing to set up</li></ul>
+        <div class="actions"><a class="button" href="/download/">Try 3 days free</a></div>
+      </div>
+      <div class="plan">
+        <h3>OpenWren AI Plus</h3>
+        <p class="price"><strong>$20</strong> a month, or $199 a year</p>
+        <ul class="ticks"><li>Everything in OpenWren AI</li><li>Five times the usage</li></ul>
+        <div class="actions"><a class="button secondary" href="/download/">Try 3 days free</a></div>
+      </div>
+      <div class="plan">
+        <h3>Your own model</h3>
+        <p class="price"><strong>Free</strong></p>
+        <ul class="ticks"><li>The same features and rules</li><li>Any OpenAI-compatible server, such as Ollama</li><li>Text goes straight to your server</li></ul>
+        <div class="actions"><a class="button secondary" href="/docs/#ai-features">How to connect it</a></div>
+      </div>
+    </div>
+    <p class="muted small">Before tax. A card is needed to start, nothing is charged for 3 days, and you can cancel at any time. Payment is handled by Polar. The mail app is free whichever you choose.</p>
+  </section>
+
+  <section class="section">
+    <h2>Questions</h2>
+    <div class="questions">
+      <div><h3>Is my mail used to train a model?</h3><p>No. Every request demands a provider that keeps nothing and may not train on it.</p></div>
+      <div><h3>Does it read all my mail?</h3><p>No. One message or conversation at a time, the one you ask about.</p></div>
+      <div><h3>Which model is it?</h3><p>Claude Haiku from Anthropic, reached through OpenRouter, or whichever you name on your own server.</p></div>
+      <div><h3>Do I need an account?</h3><p>Only for OpenWren AI: one of your mail addresses, confirmed with a code. No password.</p></div>
+      <div><h3>How do I cancel?</h3><p>Settings, AI, Manage billing. Access runs to the end of the period you paid for.</p></div>
+      <div><h3>Can I leave the AI off?</h3><p>Yes. It is off until you switch it on, and one switch turns it off again.</p></div>
+    </div>
+  </section>
+
+  <section class="cta">
+    <h2>Try it on your own mail</h2>
+    <div class="actions">
+      <a class="button" href="/download/#linux"><OsIcon os="linux" /> Linux</a>
+      <a class="button" href="/download/#windows"><OsIcon os="windows" /> Windows</a>
+      <a class="button" href="/download/#macos"><OsIcon os="macos" /> macOS</a>
+    </div>
+    <p class="muted small">3 days free. The mail app stays free.</p>
+  </section>
+</Base>
+
+<style>
+  .questions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 56px;
+    margin-top: 8px;
+  }
+  .questions > div {
+    padding: 18px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .questions h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+  .questions p {
+    margin: 4px 0 0;
+    color: var(--text-2);
+  }
+  .ticks.grid-2 {
+    gap: 10px 40px;
+  }
+  @media (max-width: 700px) {
+    .questions {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

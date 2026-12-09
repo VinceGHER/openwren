@@ -9,6 +9,11 @@ import type { MessageSummary, StoredDraft } from "../types";
 import { messageMenu } from "./actions";
 import { SearchChips } from "./SearchChips";
 import { MOD, mod } from "../lib/keys";
+import { isQuestion, worthSearching } from "../lib/search";
+import { aiOn } from "../lib/ai";
+
+/** How long typing must pause before the search runs. */
+const TYPING_PAUSE_MS = 250;
 
 /** Drag-and-drop type for message ids dragged onto a folder. */
 export const DRAG_TYPE = "application/x-openwren-messages";
@@ -189,10 +194,40 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
   const folderId = useStore((s) => s.folderId);
   const folder = useMemo(() => currentFolder({ folders, folderId }), [folders, folderId]);
   const allDrafts = useStore((s) => s.drafts);
-  const typed = useStore((s) => s.query);
-  const query = typed.trim();
+  const committed = useStore((s) => s.query);
+  const query = committed.trim();
   const setQuery = useStore((s) => s.setQuery);
+  // What is typed stays in this box. The store, which every pane reads, hears of it after
+  // a pause in typing or on Enter, so a keystroke redraws the box and nothing else.
+  const [typed, setTyped] = useState(committed);
+  const sent = useRef(committed);
+  const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const commit = (text: string) => {
+    clearTimeout(pause.current);
+    sent.current = text;
+    setQuery(text);
+  };
+  const type = (text: string) => {
+    setTyped(text);
+    if (!text.trim()) return commit("");
+    clearTimeout(pause.current);
+    pause.current = setTimeout(() => commit(worthSearching(text) ? text : ""), TYPING_PAUSE_MS);
+  };
+  // The search was changed elsewhere (choosing a folder clears it): show that.
+  useEffect(() => {
+    if (committed === sent.current) return;
+    clearTimeout(pause.current);
+    sent.current = committed;
+    setTyped(committed);
+  }, [committed]);
+  useEffect(() => () => clearTimeout(pause.current), []);
   const only = useStore((s) => s.only);
+  // Three words or more are a question, asked on Enter and never while typing.
+  const answer = useStore((s) => s.answer);
+  const ask = useStore((s) => s.ask);
+  const closeAnswer = useStore((s) => s.closeAnswer);
+  const showingMessage = useStore((s) => s.messageId !== null);
+  const asks = useStore((s) => aiOn(s.settings, "ask")) && isQuestion(typed);
   const setOnly = useStore((s) => s.setOnly);
   const search = useRef<HTMLInputElement>(null);
   // Ctrl+K (or Ctrl+E, as in Outlook) jumps to search, back from the open message if it covers the list.
@@ -249,15 +284,23 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
           <input
             ref={search}
             value={typed}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            onChange={(e) => type(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter searches now, also for a single letter; Escape leaves the search.
+              if (e.key === "Enter") {
+                commit(typed);
+                if (asks) void ask(typed);
+              }
+              if (e.key === "Escape") type("");
+            }}
             placeholder="Search mail"
             title="Try from:name, has:attachment or before:2024-01-31"
             aria-label="Search mail"
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink3"
           />
+          {asks && !answer && <span className="flex-none rounded-md bg-soft px-1.5 py-0.5 text-[11px] whitespace-nowrap text-on-soft">Enter to ask</span>}
           {typed ? (
-            <button type="button" aria-label="Clear search" className="flex-none text-ink3 hover:text-ink" onClick={() => setQuery("")}>
+            <button type="button" aria-label="Clear search" className="flex-none text-ink3 hover:text-ink" onClick={() => type("")}>
               <IconX size={16} />
             </button>
           ) : (
@@ -265,7 +308,19 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
           )}
         </label>
         </div>
-        {query ? (
+        {answer ? (
+          <div className="mt-2 flex items-center gap-2 text-xs text-ink2">
+            <span className="min-w-0 flex-1 truncate">{answer.busy ? "Looking through your mail…" : answer.result?.held ? "Nothing was sent" : `${items.length} ${items.length === 1 ? "message" : "messages"} used for the answer`}</span>
+            {showingMessage && (
+              <button type="button" className="flex-none text-brand hover:underline" onClick={() => useStore.getState().closeMessage()}>
+                Show the answer
+              </button>
+            )}
+            <button type="button" className="h-6 flex-none rounded-full border border-edge px-2.5 hover:bg-hover" onClick={closeAnswer}>
+              Search instead
+            </button>
+          </div>
+        ) : query ? (
           <>
             <SearchChips />
             <div className="mt-2 flex items-baseline text-xs text-ink2">

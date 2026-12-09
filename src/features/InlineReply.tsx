@@ -4,9 +4,13 @@ import { backend, errorText } from "../backend";
 import { RichText, focusRichText } from "../components/RichText";
 import { IconButton } from "../components/ui";
 import { mod } from "../lib/keys";
-import { signatureHtml } from "../lib/signature";
+import { signatureHtml, signatureShows } from "../lib/signature";
 import { replyDraft, replyRecipients, useStore } from "../store";
 import type { Draft, MessageDetail } from "../types";
+import type { Editor } from "@tiptap/react";
+import { aiOn } from "../lib/ai";
+import { Assist, WriteButton } from "./ai/Assist";
+import { useHeld } from "./ai/useHeld";
 import { AttachButton, FileChip, SignatureSelect, useDraftSaving, useSignature } from "./composeParts";
 
 /** A reply to `m` saved earlier from this box or the composer, to carry on with. */
@@ -38,7 +42,7 @@ const closedBox = "flex w-full flex-none items-center gap-2 rounded-[14px] borde
  * when you click elsewhere. Bcc and sending later are in the full composer, which carries on
  * with the same draft.
  */
-export function InlineReply({ m }: { m: MessageDetail }) {
+export function InlineReply({ m, warned }: { m: MessageDetail; warned: boolean }) {
   // A new box after sending or discarding, so nothing of the old one is left.
   const [round, setRound] = useState(0);
   const [waiting, setWaiting] = useState(() => leaving.has(replyKey(m)));
@@ -62,11 +66,11 @@ export function InlineReply({ m }: { m: MessageDetail }) {
       </div>
     );
   }
-  return <ReplyBox key={round} m={m} since={round === 0 ? since : undefined} onDone={() => setRound((r) => r + 1)} />;
+  return <ReplyBox key={round} m={m} warned={warned} since={round === 0 ? since : undefined} onDone={() => setRound((r) => r + 1)} />;
 }
 
 /** `since`: the number of reply requests when the message was opened, if the box could only be shown later. */
-function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDone: () => void }) {
+function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: boolean; since?: number; onDone: () => void }) {
   const send = useStore((s) => s.send);
   const deleteDraft = useStore((s) => s.deleteDraft);
   const compose = useStore((s) => s.compose);
@@ -86,7 +90,27 @@ function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const html = useRef(start.html);
+  // What a new reply holds before anything is typed: the quoted message. The editor writes
+  // it in its own way, so this is noted again once the editor exists. A saved reply has none.
+  const untouched = useRef<string | null>(start.id === undefined ? start.html : null);
+  /** True while nothing has been written: no text, or only the quoted message as it came. */
+  const empty = () => !html.current || html.current === untouched.current;
+  /** True once the editor has been handed out: what it reports before that is its starting text. */
+  const handed = useRef(false);
   const box = useRef<HTMLDivElement>(null);
+  // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
+  // A message the rules hold back gets no "Write for me": its text may not go to a model.
+  const assistOn = useStore((s) => aiOn(s.settings, "write"));
+  const allowed = useStore((s) => s.aiAllowed.includes(m.id));
+  const assist = useHeld(m.id, warned, assistOn, allowed) === null && assistOn;
+  const [editor, setEditor] = useState<Editor | null>(null);
+  // Whether the note box is shown is the user's choice, remembered: the toolbar button switches it.
+  // While it is on, an empty reply opens with the note box, and Reply puts the cursor in it.
+  const noteWanted = useStore((s) => s.settings.ai_write_open !== "off");
+  const setSetting = useStore((s) => s.setSetting);
+  const [writing, setWriting] = useState(noteWanted && start.id === undefined);
+  const [noteAsked, setNoteAsked] = useState(false);
+  const assistActive = useRef(false);
 
   const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(start.accountId, true, start.signatureId);
   const snapshot = (): Draft => ({ ...start, ...recipients, html: html.current, attachments: files, signatureId: chosenId });
@@ -113,7 +137,7 @@ function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDo
     const wanted = replyRecipients(m, replyRequest.everyone, own);
     if (wanted.to !== recipients.to || wanted.cc !== recipients.cc) {
       setRecipients(wanted);
-      if (html.current || draftId.current !== undefined) touch();
+      if (!empty() || draftId.current !== undefined) touch();
     }
     if (open === "closed") setOpen("asked");
     else focusEditor();
@@ -126,12 +150,14 @@ function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDo
   function leave(e: React.FocusEvent) {
     // A file dialog or another window taking the focus is not leaving the box.
     if (box.current?.contains(e.relatedTarget) || !document.hasFocus()) return;
-    if (!busy && !html.current && files.length === 0 && draftId.current === undefined) setOpen("closed");
+    // The text about to be sent to a model is shown in front; the draft it brings belongs in this box.
+    if (assistActive.current || useStore.getState().sendPreview) return;
+    if (!busy && empty() && files.length === 0 && draftId.current === undefined) setOpen("closed");
   }
 
   async function submit() {
     if (busy) return;
-    if (!html.current && files.length === 0) return focusEditor();
+    if (empty() && files.length === 0) return focusEditor();
     setError("");
     setBusy(true);
     try {
@@ -219,38 +245,61 @@ function ReplyBox({ m, since, onDone }: { m: MessageDetail; since?: number; onDo
           ))}
         </div>
       )}
+      {assist && <Assist editor={editor} writing={writing} setWriting={setWriting} placeholder="What should the reply say?" request={(note) => ({ kind: "reply", messageId: m.id, note, warned, allowed, signed: !!signature })} answering={{ messageId: m.id, warned, allowed }} focusNote={noteAsked || open === "asked"} onActive={(active) => (assistActive.current = active)} />}
       <RichText
         className="max-h-[40vh] min-h-28"
+        onEditor={(created) => {
+          setEditor(created);
+          if (untouched.current !== null && html.current === untouched.current) html.current = untouched.current = created.isEmpty ? "" : created.getHTML();
+          handed.current = true;
+        }}
         label={`Reply to ${m.fromName || m.fromAddress}`}
         initial={start.html}
-        autoFocus={open === "asked"}
+        // With the note box open, Reply puts the cursor there, not in the text.
+        autoFocus={open === "asked" && !(assist && writing)}
         onChange={(value) => {
           if (value === html.current) return; // the editor also reports its starting text
+          // The starting text of a new reply, written the editor's way: nothing was typed yet.
+          const starting = !handed.current && untouched.current !== null && html.current === untouched.current;
           html.current = value;
-          touch();
+          if (starting) untouched.current = value;
+          else touch();
         }}
         toolbarEnd={
           <>
-            <AttachButton onClick={() => void attach()} />
-            <SignatureSelect
-              signatures={signatures}
-              value={signatureId}
-              onChange={(id) => {
-                setSignatureId(id);
-                touch();
-              }}
-            />
+            {assist && (
+              <WriteButton
+                on={writing}
+                onClick={() => {
+                  setNoteAsked(true);
+                  setWriting(!writing);
+                  void setSetting("ai_write_open", writing ? "off" : "on");
+                }}
+              />
+            )}
           </>
         }
       />
-      {signature && <div className="rich selectable mt-2 flex-none border-t border-dashed border-edge pt-2.5 text-ink2" dangerouslySetInnerHTML={{ __html: signatureHtml(signature) }} />}
+      {signature && signatureShows(signature) && <div className="rich selectable mt-2 flex-none border-t border-dashed border-edge pt-2.5 text-ink2" dangerouslySetInnerHTML={{ __html: signatureHtml(signature) }} />}
       {error && (
         <p className="selectable mt-2 rounded-[10px] bg-canvas px-3 py-2 text-[13px] text-danger" role="alert">
           {error}
         </p>
       )}
       <div className="mt-2 flex items-center gap-1">
-        <span className="text-xs text-ink3">The original message is included below your text.</span>
+        {/* Only a reply saved by an earlier version keeps its quote apart from the text. */}
+        {start.quote && <span className="text-xs text-ink3">The original message is included below your text.</span>}
+        {/* Attaching and the signature sit here, beside Send: the row above is narrow, and with them it broke into two lines. */}
+        <AttachButton compact onClick={() => void attach()} />
+        <SignatureSelect
+          compact
+          signatures={signatures}
+          value={signatureId}
+          onChange={(id) => {
+            setSignatureId(id);
+            touch();
+          }}
+        />
         <IconButton label="Discard reply" className="ml-auto" onClick={() => void discard()}>
           <IconTrash size={18} />
         </IconButton>

@@ -57,6 +57,25 @@ export function highlight(text: string, query: string): TextPart[] {
     .map((part) => ({ text: part, hit: words.some((w) => part.toLowerCase() === w) }));
 }
 
+/**
+ * Whether typed text is enough to search for. A single letter matches most of a mailbox,
+ * so typing waits for a second one. One character of a script that writes a word per
+ * character (Chinese, Japanese) is searched.
+ */
+export function worthSearching(text: string): boolean {
+  const chars = [...text.trim()];
+  return chars.length > 1 || (chars.length === 1 && chars[0] > "⹿");
+}
+
+/**
+ * Whether typed text reads as a question to answer rather than words to search for:
+ * three words or more, and none of them a filter such as from: or has:.
+ */
+export function isQuestion(text: string): boolean {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  return words.length >= 3 && !words.some((word) => /^[a-z]+:\S/i.test(word));
+}
+
 /** "212 KB" */
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

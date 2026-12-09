@@ -1,5 +1,6 @@
 import { searchMessages } from "../lib/search";
-import type { Account, Flags, Folder, FolderRole, LocalDraft, MessageDetail, Rule, SavedSignature, SignatureDefaults } from "../types";
+import { neverSendList } from "../lib/ai";
+import type { Account, AiAnswer, AiRequestInput, AiSent, MessageSummary, Flags, Folder, FolderRole, LocalDraft, MessageDetail, Rule, SavedSignature, SignatureDefaults } from "../types";
 import type { Backend } from "./index";
 
 /**
@@ -263,6 +264,60 @@ let defaults: SignatureDefaults[] = [
 ];
 let rules: Rule[] = [{ id: 1, name: "Train deals to Archive", enabled: true, fromContains: "trainline", subjectContains: "", action: "move", target: "Archive" }];
 const settings = new Map<string, string>();
+/** "?film": OpenWren AI is on and paid for, and its answers read like real ones. For scripts/whats-new-film.mjs, which records the film shown after an update. */
+const film = typeof location !== "undefined" && location.search.includes("film");
+if (film) for (const [key, value] of Object.entries({ ai_consent: "yes", ai_provider: "openwren", ai_region: "eu", ai_account: "katy@gmail.com", ai_token: "set", ai_preview: "off", ai_memory: "off" })) settings.set(key, value);
+
+// The preview has no model. Requests are answered with fixed text, so every AI screen can be looked at.
+const aiSent: AiSent[] = [];
+const aiSummaries = new Map<number, AiAnswer>();
+const contactNotes = new Map<string, string[]>([["laurence@contoso.example", ["Handles expenses and refunds", "Likes short mails, one request each"]]]);
+/** When the preview last "mailed" a sign-in code. */
+let aiCodeAsked = 0;
+/** When the preview's account counts as paid (Unix ms); 0 before the payment page was opened. */
+let aiPaidFrom = film ? 1 : 0;
+let aiBought: { plan: "ai" | "plus"; period: "month" | "year" } = { plan: "ai", period: "month" };
+const aiHost = () => {
+  if (settings.get("ai_provider") === "openwren") return `ai.openwren.app (${(settings.get("ai_region") ?? "eu").toUpperCase()})`;
+  try {
+    return new URL(settings.get("ai_server") ?? "").hostname;
+  } catch {
+    return "";
+  }
+};
+/** The sample version of the engine's rules: only the never-send list and the interface's warning. */
+function aiPrepare(request: AiRequestInput): { subject: string; text: string; held: string | null; sources?: MessageSummary[] } {
+  if (request.kind === "draft") return { subject: request.note, text: `The writer's note: ${request.note}\nTo: ${request.to.replace(/[^\s<>]+@[^\s<>]+/g, "[EMAIL_1]")}`, held: null };
+  if (request.kind === "ask") {
+    const words = request.plan?.words ?? request.question.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+    const found = messages.filter((m) => words.some((w) => `${m.subject} ${m.plain} ${m.fromName}`.toLowerCase().includes(w))).slice(0, 3);
+    if (found.length === 0) return { subject: request.question, text: "", held: "No mail on this computer that may be sent matches this question, so nothing was sent.", sources: [] };
+    return { subject: request.question, text: `The question: ${request.question}\n\nThe mail:\n\n${found.map((m, i) => `[${i + 1}] From: ${m.fromName}\nSubject: ${m.subject}\n\n${m.plain}`).join("\n\n---\n\n")}`, held: null, sources: found.map(named) };
+  }
+  if (request.kind === "rewrite") return { subject: request.instruction, text: `The instruction: ${request.instruction}\n\nThe text:\n\n${request.text}`, held: null };
+  const m = find(request.messageId);
+  if (!m) return { subject: "", text: "", held: "This message is no longer here." };
+  const domain = m.fromAddress.split("@")[1] ?? "";
+  const listed = neverSendList(settings.get("ai_never_send")).find(
+    (n) => (n.kind === "sender" && n.value === m.fromAddress.toLowerCase()) || (n.kind === "domain" && (domain === n.value || domain.endsWith(`.${n.value}`))) || (n.kind === "folder" && n.value === m.folderId) || (n.kind === "account" && n.value === m.accountId),
+  );
+  const held = listed ? `${listed.kind === "sender" || listed.kind === "domain" ? listed.value : listed.kind === "folder" ? "This folder" : "This account"} is on your never-send list, so AI features are disabled.` : request.warned ? "This message carries a warning, so AI features are disabled." : null;
+  const body = m.plain.replace(/[^\s<>]+@[^\s<>]+\.[a-z]+/gi, "[EMAIL_1]");
+  const note = request.kind === "reply" ? `The writer's note: ${request.note}\n\n` : "";
+  return { subject: m.subject, text: `${note}From: ${m.fromName}\nSubject: ${m.subject}\n\n${body}`, held };
+}
+const aiCanned: Record<AiRequestInput["kind"], string> = {
+  summary: "This is a sample summary: the sender shares an update and asks you to have a look. The browser preview has no model, so the text is always the same.",
+  reply: "Hi,\n\nThanks for your message. This is a sample reply written from your note; the browser preview has no model.\n\nBest regards,\nKaty",
+  draft: "Subject: Sample subject\n\nHi,\n\nThis is a sample mail written from your note; the browser preview has no model.\n\nBest regards,\nKaty",
+  rewrite: "This is the sample rewrite of the selected text.",
+  ask: "This is a sample answer, since the browser preview has no model. The first message found says the most [1], and a second one adds to it [2].",
+};
+if (film) {
+  aiCanned.summary = "Mona sent the draft announcement for next week’s event. She would like any changes before Friday.";
+  aiCanned.rewrite = "The draft reads well. No changes from me.";
+  aiCanned.reply = "Hi Mona,\n\nThanks for the draft. It reads well and I have no changes, so it can go out as it is.\n\nBest,\nKaty";
+}
 const outbox = new Map<number, ReturnType<typeof setTimeout>>();
 let nextLocal = 100;
 let drafts: LocalDraft[] = [];
@@ -512,6 +567,84 @@ export const sampleBackend: Backend = {
   setSetting: async (key, value) => {
     settings.set(key, value);
   },
+
+  aiStatus: async () => ({ configured: settings.get("ai_provider") === "openwren" ? !!settings.get("ai_account") : !!settings.get("ai_server") && !!settings.get("ai_model"), host: aiHost(), hasKey: settings.has("ai_key") }),
+  aiSetKey: async (key) => {
+    if (key.trim()) settings.set("ai_key", "set");
+    else settings.delete("ai_key");
+  },
+  aiTest: async () => (settings.get("ai_provider") === "openwren" ? `OpenWren AI answered, from the ${(settings.get("ai_region") ?? "eu").toUpperCase()}.` : `${aiHost() || "The sample server"} answered with the model ${settings.get("ai_model") ?? ""}.`),
+  aiSendCode: async (email) => {
+    if (!email.includes("@")) throw new Error("Enter an email address.");
+    aiCodeAsked = Date.now();
+  },
+  // The preview accepts any six digits.
+  aiSignIn: async (email, code) => {
+    if (!/^\d{6}$/.test(code.trim())) throw new Error("That code is not right, or it has run out. Ask for a new one.");
+    settings.set("ai_token", "set");
+    return email.trim().toLowerCase();
+  },
+  aiSignOut: async () => {
+    settings.delete("ai_token");
+  },
+  // The preview "finds" a code a few seconds after one was asked for.
+  aiCodeFromInbox: async () => (aiCodeAsked && Date.now() - aiCodeAsked > 4000 ? "482913" : null),
+  // The preview's card is "in" a few seconds after the payment page was asked for.
+  aiCheckout: async (plan, period) => {
+    if (aiPaidFrom) return null;
+    aiBought = { plan, period };
+    aiPaidFrom = Date.now() + 6000;
+    return "https://example.org/pay";
+  },
+  aiPortal: async () => "https://example.org/billing",
+  aiSignOutEverywhere: async () => {
+    settings.delete("ai_token");
+  },
+  aiDeleteAccount: async () => {
+    settings.delete("ai_token");
+    aiPaidFrom = 0;
+  },
+  aiAccount: async () => {
+    if (!settings.has("ai_token")) return null;
+    const paid = aiPaidFrom > 0 && Date.now() >= aiPaidFrom;
+    return { email: settings.get("ai_account") ?? "you@example.org", paid, trialEnds: paid ? new Date(aiPaidFrom + 3 * 86_400_000).toISOString() : null, plan: paid ? aiBought.plan : null, period: paid ? aiBought.period : null, renews: paid ? new Date(aiPaidFrom + 3 * 86_400_000).toISOString() : null, usedToday: 412_000, usedThisWeek: 1_362_000, dailyLimit: 1_500_000, weeklyLimit: 5_000_000 };
+  },
+  aiPlan: async (question) => {
+    const id = aiSent.length + 1;
+    aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: "search", subject: question, host: aiHost(), result: "sent", reason: "" }, text: `The question: ${question}` });
+    return { words: question.toLowerCase().split(/\W+/).filter((w) => w.length > 3), from: "", after: "", before: "" };
+  },
+  aiPreview: async (request) => {
+    const { text, held } = aiPrepare(request);
+    const hidden = text.includes("[EMAIL_1]") ? [{ placeholder: "[EMAIL_1]", value: "an address in the message (sample)" }] : [];
+    return { host: aiHost(), instruction: "A sample instruction: the browser preview has no model.", text: held ? "" : text, hidden, held };
+  },
+  aiRun: async (request, edited) => {
+    const { subject, text: built, held, sources = [] } = aiPrepare(request);
+    const text = edited ?? built;
+    const id = aiSent.length + 1;
+    aiSent.push({ request: { id, at: Math.floor(Date.now() / 1000), kind: request.kind, subject, host: held ? "" : aiHost(), result: held ? "held" : "sent", reason: held ?? "", tookMs: held ? null : 600 }, text: held ? "" : text });
+    if (held) return { text: "", subject: null, requestId: id, held, sources: [] };
+    await new Promise((done) => setTimeout(done, 600)); // long enough to see the waiting state
+    const [first, ...rest] = aiCanned[request.kind].split("\n\n");
+    const answer: AiAnswer = request.kind === "draft" ? { text: rest.join("\n\n"), subject: first.replace("Subject: ", ""), requestId: id, held: null, sources: [], tookMs: 600 } : { text: aiCanned[request.kind], subject: null, requestId: id, held: null, sources, tookMs: 600 };
+    if (request.kind === "summary") aiSummaries.set(request.messageId, answer);
+    // The preview "learns" one thing about you from the first draft, so the memory can be seen at work.
+    if ((request.kind === "draft" || request.kind === "reply") && settings.get("ai_memory") !== "off" && !contactNotes.has("you")) {
+      contactNotes.set("you", ["Keeps mails short and signs off with first name only"]);
+      answer.remembered = [{ about: "you", note: "Keeps mails short and signs off with first name only" }];
+    }
+    return answer;
+  },
+  aiSummary: async (messageId) => aiSummaries.get(messageId) ?? null,
+  aiRequests: async (limit) => ({ sent: aiSent.filter((s) => s.request.result === "sent").length, held: aiSent.filter((s) => s.request.result === "held").length, list: aiSent.map((s) => s.request).reverse().slice(0, limit) }),
+  aiRequest: async (id) => aiSent.find((s) => s.request.id === id) ?? null,
+  setContactNotes: async (address, notes) => {
+    const kept = notes.map((n) => n.trim()).filter(Boolean);
+    if (kept.length) contactNotes.set(address.toLowerCase(), kept);
+    else contactNotes.delete(address.toLowerCase());
+  },
+  contactsWithNotes: async () => [...contactNotes].map(([address, notes]) => ({ address, name: messages.find((m) => m.fromAddress.toLowerCase() === address)?.fromName ?? "", notes })),
 
   openLink: async (url) => {
     window.open(url, "_blank", "noopener");

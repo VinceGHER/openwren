@@ -1,40 +1,142 @@
 ---
 import Base from '../layouts/Base.astro';
-import Limits from '../components/Limits.astro';
+import Icon from '../components/Icon.astro';
+import OsIcon from '../components/OsIcon.astro';
+
+// "yes" and "no" are drawn as a tick and a cross; anything else is shown as written.
+const rows: [string, string, string, string][] = [
+  ['Price', 'Free', 'Free with ads, or a Microsoft 365 subscription', 'Free'],
+  ['AI writing help', 'Built in, on every account. Personal details masked', 'Copilot, with a subscription that includes it. Microsoft mailboxes only', 'None built in (December 2026)'],
+  ['Open source', 'yes', 'no', 'yes'],
+  ['Gmail and IMAP mail kept on your computer', 'Yes, encrypted', 'Also copied to Microsoft’s servers', 'yes'],
+  ['Search', 'One box, all accounts, works offline', 'Mostly done by Microsoft’s servers', 'A quick filter, plus a separate global search'],
+  ['Needs an account with the maker', 'no', 'A Microsoft account', 'no'],
+  ['Linux', 'yes', 'no', 'yes'],
+  ['Calendar and contacts', 'no', 'yes', 'yes'],
+  ['Exchange and POP3', 'no', 'yes', 'yes'],
+];
 ---
 
 <Base
   fullTitle="How OpenWren compares with Outlook, Thunderbird and others"
   description="Honest comparisons of the OpenWren email client with Outlook, Thunderbird and other email clients, and pages for Windows, Mac and Linux."
-  narrow
 >
-  <h1>How OpenWren compares</h1>
-  <p>
-    OpenWren is a mail program that does one thing: your mail, kept on your computer, with a search that is quick and
-    covers everything. These pages say where it is the better choice and where it is not.
-  </p>
+  <section class="page-intro">
+    <h1>How OpenWren compares</h1>
+    <p class="lead">Where it is the better choice, and where it is not.</p>
+  </section>
 
-  <h2>Coming from another email client</h2>
-  <ul>
-    <li><a href="/outlook-alternative/">OpenWren as an Outlook alternative</a>, for Windows and Mac</li>
-    <li><a href="/thunderbird-alternative/">OpenWren as a Thunderbird alternative</a></li>
-    <li><a href="/outlook-search-not-working/">Outlook search not working: how to fix it</a></li>
-  </ul>
+  <div class="cmp table-scroll">
+    <table>
+      <thead>
+        <tr><th></th><th class="us">OpenWren</th><th>New Outlook</th><th>Thunderbird</th></tr>
+      </thead>
+      <tbody>
+        {
+          rows.map(([name, ...cells]) => (
+            <tr>
+              <th scope="row">{name}</th>
+              {cells.map((cell, i) => (
+                <td class={i === 0 ? 'us' : undefined}>
+                  {cell === 'yes' ? <span class="yes" aria-label="Yes">✓</span> : cell === 'no' ? <span aria-label="No">✕</span> : cell}
+                </td>
+              ))}
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
 
-  <h2>By system</h2>
-  <ul>
-    <li><a href="/windows/">OpenWren for Windows</a></li>
-    <li><a href="/mac/">OpenWren for Mac</a></li>
-    <li><a href="/linux/">OpenWren for Linux</a>, next to Thunderbird, Evolution and Geary</li>
-  </ul>
+  <section class="band quiet limits">
+    <h2>What it does not do</h2>
+    <ul class="crosses">
+      <li>No calendar or contacts manager. It is a mail program only</li>
+      <li>No Exchange or POP3 accounts</li>
+      <li>No built-in PGP or S/MIME encryption of messages</li>
+      <li>It is young: the first version came out in November 2026, and it is made by one person</li>
+    </ul>
+  </section>
 
-  <h2>What sets it apart</h2>
-  <ul>
-    <li><a href="/search/">Search</a>: one box for all accounts, about 30 ms on 200,000 messages, measured in the <a href="/benchmarks/">benchmarks</a>.</li>
-    <li><a href="/privacy/">Privacy</a>: the app talks only to your mail servers, and every request it makes is listed.</li>
-    <li><a href="/security/">Security</a>: mail and the search index are encrypted on disk.</li>
-  </ul>
+  <section class="section">
+    <h2>Read more</h2>
+    <div class="grid-3">
+      <a class="card" href="/outlook-alternative/">
+        <span class="icon"><Icon name="mail" /></span>
+        <h3>Coming from Outlook</h3>
+        <p>What you gain, what you lose, for Windows and Mac.</p>
+        <span class="more">Outlook alternative</span>
+      </a>
+      <a class="card" href="/thunderbird-alternative/">
+        <span class="icon"><Icon name="mail" /></span>
+        <h3>Coming from Thunderbird</h3>
+        <p>The same openness, a newer design.</p>
+        <span class="more">Thunderbird alternative</span>
+      </a>
+      <a class="card" href="/outlook-search-not-working/">
+        <span class="icon"><Icon name="search" /></span>
+        <h3>Outlook search not working?</h3>
+        <p>How to fix it, and why it breaks.</p>
+        <span class="more">Read the guide</span>
+      </a>
+    </div>
+    <div class="actions systems">
+      <span class="muted">By system:</span>
+      <a class="button secondary" href="/windows/"><OsIcon os="windows" /> Windows</a>
+      <a class="button secondary" href="/mac/"><OsIcon os="macos" /> Mac</a>
+      <a class="button secondary" href="/linux/"><OsIcon os="linux" /> Linux</a>
+    </div>
+  </section>
 
-  <h2>What it does not do</h2>
-  <Limits />
+  <section class="section">
+    <h2>What sets it apart</h2>
+    <div class="grid-4">
+      <a class="card" href="/ai/"><h3>AI</h3><p>Replies, rewrites and summaries, with details masked and nothing stored.</p></a>
+      <a class="card" href="/search/"><h3>Search</h3><p>One box for all accounts, about 30 ms on 200,000 messages.</p></a>
+      <a class="card" href="/privacy/"><h3>Privacy</h3><p>Every request the app makes is listed.</p></a>
+      <a class="card" href="/security/"><h3>Security</h3><p>Mail and the search index are encrypted on disk.</p></a>
+    </div>
+  </section>
+
+  <section class="cta">
+    <h2>See for yourself</h2>
+    <div class="actions">
+      <a class="button" href="/download/#linux"><OsIcon os="linux" /> Linux</a>
+      <a class="button" href="/download/#windows"><OsIcon os="windows" /> Windows</a>
+      <a class="button" href="/download/#macos"><OsIcon os="macos" /> macOS</a>
+    </div>
+    <p class="muted small">Free and open source. Your current mail program stays as it is.</p>
+  </section>
 </Base>
+
+<style>
+  .band.limits {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 24px 40px;
+    align-items: center;
+    margin-top: 64px;
+  }
+  .band.limits h2 {
+    margin: 0;
+  }
+  .band.limits ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 32px;
+    color: var(--text-2);
+  }
+  .band.limits li {
+    margin: 0;
+  }
+  .systems {
+    align-items: center;
+    margin-top: 24px;
+  }
+  @media (max-width: 820px) {
+    .band.limits,
+    .band.limits ul {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
