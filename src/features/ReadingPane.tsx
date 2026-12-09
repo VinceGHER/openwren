@@ -206,6 +206,7 @@ export function ReadingPane() {
   const query = useStore((s) => s.query.trim());
   const blockTrackers = useStore((s) => s.settings.block_trackers !== "off");
   const warn = useStore((s) => s.settings.phishing_warnings !== "off");
+  const aiAllowed = useStore((s) => s.aiAllowed);
   const summaries = useStore((s) => aiOn(s.settings, "summaries"));
   const answered = useStore((s) => s.answer !== null);
   const authServer = useStore((s) => s.accounts.find((a) => a.id === s.detail?.accountId)?.authServer);
@@ -284,6 +285,8 @@ export function ReadingPane() {
         .filter((w): w is [string, string] => !!w[1])
         .map(([short, text]) => ({ short, text }))
     : [];
+  // A warning keeps the AI features away from a message, unless the user said otherwise for this one.
+  const aiWarned = warnings.length > 0 && !aiAllowed.includes(m.id);
 
   const openFile = (index: number, name: string) => {
     showToast(`Opening ${name}…`);
@@ -355,7 +358,7 @@ export function ReadingPane() {
         ))}
       </h1>
 
-      {summaries && !isDraft && <SummaryBar key={`summary-${m.id}`} messageId={m.id} warned={warnings.length > 0} />}
+      {summaries && !isDraft && <SummaryBar key={`summary-${m.id}`} messageId={m.id} warned={aiWarned} />}
 
       {/* The whole conversation, oldest first. The list stays put while you move through it. */}
       {thread.length > 1 && (
@@ -444,7 +447,7 @@ export function ReadingPane() {
           brings the pane's bottom padding itself: it cannot stick inside the pane's own. */}
       {!isDraft && (
         <div className="sticky bottom-0 -mx-7 mt-auto bg-card px-7 py-4">
-          <InlineReply key={`reply-${m.id}`} m={m} warned={warnings.length > 0} />
+          <InlineReply key={`reply-${m.id}`} m={m} warned={aiWarned} />
         </div>
       )}
     </section>

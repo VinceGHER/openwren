@@ -13,6 +13,7 @@ import { useHeld } from "./useHeld";
  */
 export function SummaryBar({ messageId, warned }: { messageId: number; warned: boolean }) {
   const runAi = useStore((s) => s.runAi);
+  const allowAi = useStore((s) => s.allowAi);
   const showToast = useStore((s) => s.showToast);
   const [answer, setAnswer] = useState<AiAnswer | null>(null);
   const [busy, setBusy] = useState(false);
@@ -54,6 +55,12 @@ export function SummaryBar({ messageId, warned }: { messageId: number; warned: b
       <div className="mb-3 flex flex-none items-center gap-1.5 text-xs text-ink2" role="status">
         <IconLock size={13} className="flex-none" />
         {held}
+        {/* A warning is this app's own guess and can be wrong, so the user may overrule it for this one message. The other reasons stand. */}
+        {warned && held.includes("carries a warning") && (
+          <button type="button" className="rounded-md border border-edge px-1.5 py-px text-ink hover:bg-hover" onClick={() => allowAi(messageId)}>
+            Use AI anyway
+          </button>
+        )}
       </div>
     );
   }

@@ -112,6 +112,8 @@ interface State {
   sendPreview: (AiPreview & { answer: (text: string | null) => void }) | null;
   /** A past request with the text that was sent, while it is being read. */
   sentShown: AiSent | null;
+  /** Messages that carry a warning but which the user let the AI features work on, until the app is closed. */
+  aiAllowed: number[];
   /** A question asked of the mailbox, with its answer once that has arrived. The list shows its sources. */
   answer: { question: string; busy: boolean; result: AiAnswer | null } | null;
   /** User preferences, as stored (all strings). */
@@ -189,6 +191,8 @@ interface State {
   /** Opens the text of a past request. */
   showSent: (requestId: number) => Promise<void>;
   closeSent: () => void;
+  /** Lets the AI features work on one message although it carries a warning. */
+  allowAi: (messageId: number) => void;
   /** Answers a question from the mail that matches it. */
   ask: (question: string) => Promise<void>;
   /** Back to an ordinary search for the same words. */
@@ -426,6 +430,7 @@ export const useStore = create<State>((set, get) => {
     whatsNew: null,
     sendPreview: null,
     sentShown: null,
+    aiAllowed: [],
     answer: null,
 
     init: async () => {
@@ -896,6 +901,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     closeSent: () => set({ sentShown: null }),
+    allowAi: (messageId) => set({ aiAllowed: [...get().aiAllowed, messageId] }),
 
     ask: async (question) => {
       const asked = question.trim();
