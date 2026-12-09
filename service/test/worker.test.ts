@@ -333,6 +333,37 @@ describe("starting from the app", () => {
   });
 });
 
+describe("a test copy closed to all but its testers", () => {
+  beforeEach(() => {
+    env.ONLY_ALLOWED = "yes";
+    env.ALLOWED_EMAILS = "Tester@example.org, other@example.org";
+  });
+
+  it("mails no code to an address that is not listed, and signs nobody in with one", async () => {
+    expect((await app("/api/code", { email: "stranger@example.org" })).status).toBe(403);
+    expect(out.mails).toHaveLength(0);
+    expect((await app("/api/token", { email: "stranger@example.org", code: "123456" })).status).toBe(403);
+    expect(users()).toHaveLength(0);
+  });
+
+  it("lets a listed address in, whatever its case", async () => {
+    const token = await tokenFor("tester@example.org");
+    expect((await get("/api/account", as(token))).status).toBe(200);
+  });
+
+  it("ends the sign-in of an address taken off the list", async () => {
+    const token = await tokenFor("tester@example.org");
+    env.ALLOWED_EMAILS = "other@example.org";
+    expect((await get("/api/account", as(token))).status).toBe(401);
+    expect((await ask(token)).status).toBe(401);
+  });
+
+  it("lets nobody in while the list is missing", async () => {
+    env.ALLOWED_EMAILS = undefined;
+    expect((await app("/api/code", { email: "tester@example.org" })).status).toBe(403);
+  });
+});
+
 describe("the code mails", () => {
   it("go to one address at most once a minute", async () => {
     await app("/api/code", { email: "ada@example.org" });

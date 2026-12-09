@@ -148,6 +148,11 @@ OUTPUT_WEIGHT = "5"
 # OpenWren AI Plus has this many times the daily and weekly limits.
 PLUS_TIMES = "5"
 MAIL_FROM = "no-reply@openwren.app"
+# Only the testers may use staging: its Polar is the sandbox, which takes test cards,
+# but its model requests are paid for. The addresses are a secret, kept out of this file:
+#   npx wrangler secret put ALLOWED_EMAILS --env staging
+# Until it is set, staging lets nobody in.
+ONLY_ALLOWED = "yes"
 
 [[env.staging.routes]]
 pattern = "ai-staging.openwren.app"

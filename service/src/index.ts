@@ -55,6 +55,10 @@ export interface Env {
   DEV_CODE?: string;
   DEV_MODEL_URL?: string;
   DEV_MODEL_NAME?: string;
+  /** "yes" on a test copy that only its own testers may use: the addresses in ALLOWED_EMAILS. */
+  ONLY_ALLOWED?: string;
+  /** A secret, so the addresses are not in the repository: separated by commas or spaces. */
+  ALLOWED_EMAILS?: string;
 }
 
 /** The clock and the network, as parameters so tests can set both. */
@@ -90,6 +94,7 @@ const sorry = (status: number, error: string, headers: Record<string, string> = 
 const refused = (status: number, message: string) => json(status, { error: { message } });
 
 const TOO_MANY = "Too many tries. Wait a minute and try again.";
+const CLOSED = "This test copy of OpenWren AI is only open to its testers.";
 const WRONG_CODE = "That code is not right, or it has run out. Ask for a new one.";
 
 /** The body as JSON, or null when it is too large or not JSON. */
@@ -139,13 +144,23 @@ const usageOf = (env: Env, id: string, today: string) => rows<{ day: string; tok
 
 const seconds = (now: Date) => Math.floor(now.getTime() / 1000);
 const ipOf = (request: Request) => request.headers.get("CF-Connecting-IP") ?? "unknown";
+/**
+ * True when this address may use the service. Production lets every address in. A test copy with
+ * ONLY_ALLOWED lets in only the listed ones, and nobody while the list is missing: its payments are
+ * fake but its model requests are paid for.
+ */
+function admits(env: Env, email: string): boolean {
+  if (env.ONLY_ALLOWED !== "yes") return true;
+  return (env.ALLOWED_EMAILS ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean).includes(email.toLowerCase());
+}
+
 /** The account a request is signed in to: the mail app's token, in the Authorization header. */
 async function signedIn(request: Request, env: Env, now: Date): Promise<User | null> {
   const bearer = request.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
   const token = bearer ? readToken(bearer, seconds(now)) : null;
   if (!token) return null;
   const user = await userById(env, token.id);
-  return user && (await tokenHolds(env.SECRET, token, user.token_version)) ? user : null;
+  return user && admits(env, user.email) && (await tokenHolds(env.SECRET, token, user.token_version)) ? user : null;
 }
 
 // ---------- codes ----------
@@ -168,6 +183,7 @@ async function sendCode(request: Request, env: Env, world: World): Promise<Respo
   const body = await readJson(request, SMALL_BODY);
   const email = cleanEmail(body?.email);
   if (!email) return sorry(400, "Enter an email address.");
+  if (!admits(env, email)) return sorry(403, CLOSED);
   if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
   const sent = { sent: true };
   const now = seconds(world.now);
@@ -282,6 +298,7 @@ async function signIn(request: Request, env: Env, world: World): Promise<Respons
   const body = await readJson(request, SMALL_BODY);
   const email = cleanEmail(body?.email);
   if (!email) return sorry(400, "Enter an email address.");
+  if (!admits(env, email)) return sorry(403, CLOSED);
   if (!(await env.BY_IP.limit({ key: ipOf(request) })).success) return sorry(429, TOO_MANY);
   if (!(await codeIsRight(env, email, body?.code, world.now))) return sorry(403, WRONG_CODE);
   let user = await userByEmail(env, email);
