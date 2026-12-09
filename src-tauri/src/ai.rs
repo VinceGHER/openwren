@@ -343,8 +343,10 @@ fn conversation(conn: &Connection, id: i64, warned: bool, mask: &mut Mask) -> Re
             subject = m.subject.clone();
         }
         let types: Vec<String> = detail.attachments.iter().map(|a| a.mime_type.clone()).collect();
+        // The opened message is judged by what the app shows for it, which covers more than sender
+        // checks and can be lifted with "Use AI anyway". The others are judged by their sender checks.
         let failed = guard::sender_check_failed(m.auth.as_deref().unwrap_or(""), db::auth_server(conn, m.account_id)?.as_deref());
-        let mail = guard::Mail { from_address: &m.from_address, account_id: m.account_id, folder_id: m.folder_id, subject: &m.subject, plain: &detail.plain, attachment_types: &types, warned: failed || (message == id && warned) };
+        let mail = guard::Mail { from_address: &m.from_address, account_id: m.account_id, folder_id: m.folder_id, subject: &m.subject, plain: &detail.plain, attachment_types: &types, warned: if message == id { warned } else { failed } };
         if let Some(reason) = guard::held_back(&mail, &never) {
             if message == id {
                 return Ok(Err((m.subject.clone(), reason)));
@@ -1168,6 +1170,16 @@ mod tests {
         assert!(prepared.held.is_none());
         assert!(!prepared.user.contains("Please send your reports"));
         assert!(prepared.user.contains("1 of the messages in this conversation are left out."));
+    }
+
+    #[test]
+    fn use_ai_anyway_lifts_a_failed_sender_check_on_the_opened_message() {
+        let (conn, id) = mailbox();
+        db::set_setting(&conn, "auth_server_1", "mx.example.com").unwrap();
+        conn.execute("UPDATE messages SET auth = 'id=mx.example.com;dmarc=fail' WHERE id = ?1", [id]).unwrap();
+        // Shown with its warning: held back. Allowed by the user: the app sends warned = false, and it goes.
+        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: true }).unwrap().held.is_some());
+        assert!(prepare(&conn, &Request::Summary { message_id: id, warned: false }).unwrap().held.is_none());
     }
 
     #[test]
