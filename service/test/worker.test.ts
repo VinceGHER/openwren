@@ -378,6 +378,25 @@ describe("a test copy closed to all but its testers", () => {
 });
 
 describe("the code mails", () => {
+  it("go out once when many are asked for one address at the same moment", async () => {
+    const answers = await Promise.all(Array.from({ length: 20 }, () => app("/api/code", { email: "ada@example.org" })));
+    expect(answers.every((response) => response.status === 200)).toBe(true);
+    expect(out.mails).toHaveLength(1);
+    expect(mailed()).toMatchObject([{ count: 1 }]);
+    // The one mailed is the one that works.
+    expect((await app("/api/token", { email: "ada@example.org", code: out.mails[0].code })).status).toBe(200);
+  });
+
+  it("never go past five a day, even when asked for at the same moment", async () => {
+    for (let i = 0; i < 5; i++) {
+      await app("/api/code", { email: "ada@example.org" });
+      later(61);
+    }
+    const answers = await Promise.all(Array.from({ length: 10 }, () => app("/api/code", { email: "ada@example.org" })));
+    expect(answers.every((response) => response.status === 429)).toBe(true);
+    expect(out.mails).toHaveLength(5);
+  });
+
   it("go to one address at most once a minute", async () => {
     await app("/api/code", { email: "ada@example.org" });
     await app("/api/code", { email: "ada@example.org" });

@@ -207,32 +207,51 @@ async function sendCode(request: Request, env: Env, world: World): Promise<Respo
   const now = seconds(world.now);
   await run(env, "DELETE FROM codes WHERE expires <= ?", now);
   const row = await codeRow(env, email);
-  const waiting = (await rows<Waiting>(env, "SELECT hash, expires, tries FROM codes WHERE who = ?", row))[0];
-  if (waiting && waiting.expires - CODE_SECONDS + RESEND_SECONDS > now) return json(200, sent);
   // On a developer's own computer there is no mail sender: DEV_CODE is the code, and nothing is mailed.
   const local = onThisComputer(env) && /^\d{6}$/.test(env.DEV_CODE ?? "") ? env.DEV_CODE! : null;
+  const code = local ?? newCode();
+  const hash = await codeHash(env.SECRET, email, code);
+  // Writes the new code only when none was sent in the last RESEND_SECONDS, in one statement: of
+  // requests sent together for one address, one gets a row back and mails; the others mail nothing.
+  const claim = () =>
+    rows<{ who: string }>(
+      env,
+      "INSERT INTO codes (who, hash, expires, tries) VALUES (?, ?, ?, 0) ON CONFLICT (who) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0 WHERE codes.expires - ? + ? <= ? RETURNING who",
+      row,
+      hash,
+      now + CODE_SECONDS,
+      CODE_SECONDS,
+      RESEND_SECONDS,
+      now,
+    );
+  if (local !== null) {
+    await claim();
+    return json(200, sent);
+  }
   const today = utcDay(world.now);
   // The count is kept under an HMAC of the address, so the table does not list who asked.
   const who = hex(await hmac(env.SECRET, `mailed:${email}`));
-  if (local === null) {
-    await run(env, "DELETE FROM mailed WHERE day < ?", today);
-    const count = (await rows<{ count: number }>(env, "SELECT count FROM mailed WHERE day = ? AND who = ?", today, who))[0]?.count ?? 0;
-    if (count >= DAILY_CODES) return sorry(429, "Too many codes were mailed to this address today. Try again tomorrow.");
+  await run(env, "DELETE FROM mailed WHERE day < ?", today);
+  // The day's allowance is taken before mailing, in one statement that fails once DAILY_CODES are
+  // taken, so requests sent together cannot all read a count under the limit. It is given back
+  // when no mail goes out.
+  const counted = await rows<{ count: number }>(env, "INSERT INTO mailed (day, who, count) VALUES (?, ?, 1) ON CONFLICT (day, who) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count", today, who, DAILY_CODES);
+  if (counted.length === 0) return sorry(429, "Too many codes were mailed to this address today. Try again tomorrow.");
+  const giveBack = async () => {
+    await run(env, "UPDATE mailed SET count = count - 1 WHERE day = ? AND who = ? AND count > 0", today, who);
+    await run(env, "DELETE FROM mailed WHERE day = ? AND who = ? AND count <= 0", today, who);
+  };
+  if ((await claim()).length === 0) {
+    // A code went out less than a minute ago: that one stands.
+    await giveBack();
+    return json(200, sent);
   }
-  const code = local ?? newCode();
-  await run(
-    env,
-    "INSERT INTO codes (who, hash, expires, tries) VALUES (?, ?, ?, 0) ON CONFLICT (who) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0",
-    row,
-    await codeHash(env.SECRET, email, code),
-    now + CODE_SECONDS,
-  );
-  if (local !== null) return json(200, sent);
   if (!(await mailCode(env.EMAIL, env.MAIL_FROM, email, code))) {
-    await run(env, "DELETE FROM codes WHERE who = ?", row);
+    // Only this request's code goes; one written since by another request stays.
+    await run(env, "DELETE FROM codes WHERE who = ? AND hash = ?", row, hash);
+    await giveBack();
     return sorry(502, "The code could not be mailed. Try again in a minute.");
   }
-  await run(env, "INSERT INTO mailed (day, who, count) VALUES (?, ?, 1) ON CONFLICT (day, who) DO UPDATE SET count = count + 1", today, who);
   return json(200, sent);
 }
 
