@@ -119,7 +119,9 @@ pub fn trim(plain: &str) -> String {
     // the name, title, phone and address under it go. Only near the end, so a "Thanks" in the
     // middle of a long message cuts nothing.
     let near_end = kept.len().saturating_sub(SIGNATURE_LINES);
-    if let Some(closing) = (near_end..kept.len()).find(|&i| kept[i].chars().count() <= 40 && closing_phrase().is_match(kept[i].trim())) {
+    // The whole line must be the closing (with at most a short name after it), and the last such
+    // line counts: "Thanks for the update." followed by a question is a sentence, not a closing.
+    if let Some(closing) = (near_end..kept.len()).rev().find(|&i| kept[i].chars().count() <= 40 && closing_phrase().is_match(kept[i].trim())) {
         kept.truncate(closing + 1);
     }
     kept.join("\n")
@@ -130,7 +132,7 @@ const SIGNATURE_LINES: usize = 12;
 
 pattern!(
     closing_phrase,
-    r"(?i)^((best|kind|warm|kindest|many) (regards|wishes|thanks)|regards|thanks( a lot| again| in advance)?|thank you( very much)?|cheers|sincerely|yours (sincerely|truly|faithfully)|all the best|mit (freundlichen|besten|herzlichen) gr[üu](ß|ss)en|(freundliche|viele|liebe|beste|herzliche|sch[öo]ne) gr[üu](ß|ss)e|gruss|gru[ßs]|mfg|vielen dank|danke|(bien )?cordialement|bien [àa] vous|(meilleures |sinc[èe]res )?salutations|merci( beaucoup| d'avance)?)\b[\s,.!]*"
+    r"(?i)^((best|kind|warm|kindest|many) (regards|wishes|thanks)|best|regards|thanks( a lot| again| in advance)?|thank you( very much)?|cheers|sincerely|yours (sincerely|truly|faithfully)|all the best|mit (freundlichen|besten|herzlichen) gr[üu](ß|ss)en|(freundliche|viele|liebe|beste|herzliche|sch[öo]ne) gr[üu](ß|ss)e|gruss|gru[ßs]|mfg|vielen dank|danke|(bien )?cordialement|bien [àa] vous|(meilleures |sinc[èe]res )?salutations|merci( beaucoup| d'avance)?)\b[\s,.!]*(?-i:[\p{Lu}][\p{L}.'’-]*(?: [\p{Lu}][\p{L}.'’-]*)?)?[\s,.!]*$"
 );
 
 pattern!(link, r"https?://[^\s<>\x22')\]]+");
@@ -379,6 +381,12 @@ mod tests {
         let long = format!("Thanks for the update, I will read it tonight.\n{}", "More text.\n".repeat(20));
         assert_eq!(trim(&long), long.trim_end());
         assert_eq!(trim("Thanks for sending this over so quickly, much appreciated.\nSee you Monday."), "Thanks for sending this over so quickly, much appreciated.\nSee you Monday.");
+        // A short mail that opens with thanks keeps its question.
+        assert_eq!(trim("Hi Anna,\n\nThanks for the update.\nCould you send the invoice by Friday?\n\nBest,\nTom"), "Hi Anna,\n\nThanks for the update.\nCould you send the invoice by Friday?\n\nBest,");
+        assert_eq!(trim("Hi,\nThanks!\nCould you send it?\nBest,\nTom\nSales"), "Hi,\nThanks!\nCould you send it?\nBest,");
+        assert_eq!(trim("Hi,\nthanks for this\nCould you send it?"), "Hi,\nthanks for this\nCould you send it?");
+        // A closing with a name on the same line still counts.
+        assert_eq!(trim("Hi,\nAll good.\nCheers, Tom\n+41 44 000 00 00"), "Hi,\nAll good.\nCheers, Tom");
     }
 
     #[test]
