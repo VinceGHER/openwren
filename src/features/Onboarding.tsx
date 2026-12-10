@@ -6,6 +6,7 @@ import {
   IconCheck,
   IconCode,
   IconEyeOff,
+  IconKey,
   IconList,
   IconLock,
   IconMail,
@@ -496,8 +497,22 @@ export function Onboarding() {
 
             {step === AI_STEP && !aiConnected && ai.phase === "idle" && aiOn && !ours && (
               <>
-                <h1 className="text-[30px] leading-tight text-ink">The AI features are on</h1>
-                <p className="mt-3 text-ink2">They will use your own server and key, for free. Enter them in Settings, under AI, once your inbox is open. Nothing is sent until you have.</p>
+                <h1 className="text-[30px] leading-tight text-ink">Using your own key</h1>
+                <p className="mt-3 text-ink2">The AI features will use your own server and key, for free. Nothing is sent until you have entered them.</p>
+                <button
+                  type="button"
+                  className="mt-6 flex w-full items-center gap-3.5 rounded-[14px] border border-line bg-sel px-4 py-3.5 text-left hover:bg-hover"
+                  onClick={() => setDialog("settings", "ai")}
+                >
+                  <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-soft text-brand">
+                    <IconKey size={20} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold text-ink">Enter your server and key now</span>
+                    <span className="block text-[14px] text-ink2">Opens Settings, under AI. You can also do it later.</span>
+                  </span>
+                  <IconArrowRight size={18} className="flex-none text-ink3" />
+                </button>
                 <button type="button" className="mt-4 rounded-md py-1 text-[14px] text-ink2 underline hover:text-ink" onClick={() => void setSetting("ai_provider", "openwren")}>
                   Use OpenWren AI instead
                 </button>
@@ -565,18 +580,32 @@ export function Onboarding() {
                         </button>
                       </p>
                     )}
+                    {/* The free way in, as visible as the paid one: a card of its own, not a link at the bottom. */}
+                    <div className="mt-4 flex items-center gap-2 text-[13px] text-ink3" aria-hidden="true">
+                      <span className="h-px flex-1 bg-edge" /> or <span className="h-px flex-1 bg-edge" />
+                    </div>
+                    <button
+                      type="button"
+                      className="mt-4 flex w-full items-center gap-3.5 rounded-[14px] border border-edge px-4 py-3.5 text-left hover:border-line hover:bg-hover"
+                      onClick={() => {
+                        void setSetting("ai_consent", "yes");
+                        void setSetting("ai_provider", "own");
+                      }}
+                    >
+                      <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-soft text-brand">
+                        <IconKey size={20} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2 font-semibold text-ink">
+                          Use your own key
+                          <span className="rounded-full bg-soft px-2 py-0.5 text-xs font-normal text-brand">Free</span>
+                        </span>
+                        <span className="block text-[14px] text-ink2">Any server that speaks the OpenAI API, or one you run yourself. Nothing passes through OpenWren.</span>
+                      </span>
+                      <IconArrowRight size={18} className="flex-none text-ink3" />
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="mt-4 rounded-md py-1 text-[14px] text-ink2 underline hover:text-ink"
-                  onClick={() => {
-                    void setSetting("ai_consent", "yes");
-                    void setSetting("ai_provider", "own");
-                  }}
-                >
-                  Use your own AI server and key instead
-                </button>
               </>
             )}
 
