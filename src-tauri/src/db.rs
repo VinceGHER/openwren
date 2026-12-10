@@ -183,10 +183,11 @@ pub fn keep_only_folders(conn: &Connection, account_id: i64, keep: &[i64]) -> Re
 
 pub fn list_folders(conn: &Connection) -> Result<Vec<Folder>> {
     let mut stmt = conn.prepare(
-        "SELECT f.id, f.account_id, f.name, f.role, f.favorite,
-                (SELECT count(*) FROM messages m WHERE m.unread = 1
-                    AND EXISTS (SELECT 1 FROM message_folders mf WHERE mf.message_id = m.id AND mf.folder_id = f.id))
+        // Unread counts for all folders in one pass over the unread mail, not one pass per folder.
+        "SELECT f.id, f.account_id, f.name, f.role, f.favorite, coalesce(u.unread, 0)
            FROM folders f JOIN accounts a ON a.id = f.account_id
+           LEFT JOIN (SELECT mf.folder_id, count(*) AS unread FROM messages m JOIN message_folders mf ON mf.message_id = m.id
+                       WHERE m.unread = 1 GROUP BY mf.folder_id) u ON u.folder_id = f.id
           ORDER BY a.position, a.id,
                    CASE f.role WHEN 'inbox' THEN 0 WHEN 'drafts' THEN 1 WHEN 'sent' THEN 2 WHEN 'trash' THEN 3
                                WHEN 'junk' THEN 4 WHEN 'archive' THEN 5 ELSE 6 END,
@@ -1155,6 +1156,26 @@ mod tests {
         assert_eq!(ai_summary(&conn, 7).unwrap(), Some(("Second.".to_string(), 2)));
         conn.execute("DELETE FROM accounts WHERE id = 1", []).unwrap();
         assert_eq!(ai_summary(&conn, 7).unwrap(), None);
+    }
+
+    #[test]
+    fn unread_counts_per_folder() {
+        let conn = crate::store::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, address, kind, position) VALUES (1, 'a@b.example', 'imap', 1), (2, 'c@d.example', 'imap', 2);
+             INSERT INTO folders (id, account_id, path, name, role) VALUES (1, 1, 'INBOX', 'Inbox', 'inbox'), (2, 1, 'Work', 'Work', 'custom'),
+                    (3, 1, 'Empty', 'Empty', 'custom'), (4, 2, 'INBOX', 'Inbox', 'inbox');
+             INSERT INTO messages (id, account_id, date, unread) VALUES (1, 1, 0, 1), (2, 1, 0, 1), (3, 1, 0, 0), (4, 2, 0, 1);
+             -- message 2 is in two folders (a label), message 3 is read
+             INSERT INTO message_folders (message_id, folder_id, uid) VALUES (1, 1, 1), (2, 1, 2), (2, 2, 1), (3, 2, 2), (4, 4, 1);",
+        )
+        .unwrap();
+        let counts: Vec<(i64, i64)> = list_folders(&conn)
+            .unwrap()
+            .iter()
+            .map(|f| (f.id, f.unread as i64))
+            .collect();
+        assert_eq!(counts, [(1, 2), (3, 0), (2, 1), (4, 1)]);
     }
 
     #[test]
