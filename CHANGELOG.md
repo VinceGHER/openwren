@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- In the welcome screens, using your own AI server and key is now a card beside the OpenWren AI plans, marked Free, instead of a small link below them. Choosing it leads to a button that opens Settings, AI, where you enter the server and key.
+
 ## 0.2.0
 
 - New: OpenWren AI. Get a reply from a few words, rewrite the text you select and sum up a conversation. It is optional: 3 days free, then from $9 a month, or free with your own model server. Also new: Outlook accounts, changing an account, and a layout for narrow windows.
