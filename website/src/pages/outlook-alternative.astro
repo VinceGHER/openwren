@@ -7,15 +7,16 @@ import { REPO_URL } from '../site';
 
 <Base
   fullTitle="Free, private Outlook alternative for Windows and Mac · OpenWren"
-  description="OpenWren is a free, open-source Outlook alternative for Gmail and IMAP accounts: no ads, mail kept on your own computer, and a search that finds things."
+  description="OpenWren is a free, open-source Outlook alternative for Outlook.com, Microsoft 365, Gmail and IMAP accounts: no ads, mail kept on your own computer, and a search that finds things."
 >
   <section class="page-intro">
     <h1>A free, private Outlook alternative for Windows and Mac</h1>
     <p class="lead">
-      If you use Outlook for a Gmail account or a mailbox from your internet or hosting provider, you are carrying a
-      large program for a small job. OpenWren is a free, open-source email client that does that job: your mail, on
-      your computer, with a search that works. It is not a replacement for Outlook with Microsoft 365, and this page
-      says so where it matters.
+      If you use Outlook to read your Outlook.com address, a Gmail account or a mailbox from your internet or hosting
+      provider, you are carrying a large program for a small job. OpenWren is a free, open-source email client that
+      does that job: your mail, on your computer, with a search that works. Outlook.com, Hotmail and Microsoft 365
+      accounts work too: you sign in with Microsoft. It does not replace Outlook's calendar or a company's managed
+      setup, and this page says so where it matters.
     </p>
     <div class="actions">
       <a class="button" href="/download/">Download OpenWren</a>
@@ -43,7 +44,8 @@ import { REPO_URL } from '../site';
           <tr><td>AI writing help</td><td>Optional, on every account including Gmail and IMAP. Personal details are masked and nothing is stored. <a href="/ai/">How it works</a></td><td>Copilot, with a Microsoft 365 subscription that includes it, and only for mailboxes hosted by Microsoft</td></tr>
           <tr><td>Open source</td><td>Yes (Apache 2.0)</td><td>No</td></tr>
           <tr><td>Gmail and IMAP accounts</td><td>Yes</td><td>Yes</td></tr>
-          <tr><td>Microsoft 365, Exchange, Outlook.com</td><td>No</td><td>Yes</td></tr>
+          <tr><td>Outlook.com, Hotmail, Microsoft 365</td><td>Yes, with Microsoft sign-in</td><td>Yes</td></tr>
+          <tr><td>Exchange servers without IMAP</td><td>No</td><td>Yes</td></tr>
           <tr><td>Where Gmail and IMAP mail is kept</td><td>On your computer, encrypted</td><td>Also copied to Microsoft's servers</td></tr>
           <tr><td>Search</td><td>Own index on your computer, all accounts at once, works offline</td><td>Mostly done by Microsoft's servers</td></tr>
           <tr><td>Tracking pixels and link trackers</td><td>Removed</td><td>Images can be blocked; link trackers stay</td></tr>
@@ -60,14 +62,14 @@ import { REPO_URL } from '../site';
 
     <h2>Stay with Outlook if</h2>
     <ul>
-      <li>your mail is a Microsoft 365 or Exchange account at work, or an Outlook.com or Hotmail address;</li>
+      <li>your company's Exchange server does not offer IMAP, or your IT department has switched it off;</li>
       <li>you live in the calendar, share calendars or book meeting rooms;</li>
       <li>your company's IT department manages your mail program.</li>
     </ul>
 
     <h2>Try OpenWren if</h2>
     <ul>
-      <li>your accounts are Gmail or IMAP (most providers and hosting companies);</li>
+      <li>your accounts are Outlook.com, Hotmail, Microsoft 365, Gmail or IMAP (most providers and hosting companies);</li>
       <li>you want all of them in one inbox, with <a href="/search/">one search box</a> that answers in milliseconds;</li>
       <li>you would rather your mail stayed on your own computer, and want to be able to check that it does: the <a href="/privacy/">privacy page</a> lists every network request the app makes;</li>
       <li>you want mail only, in a 14 MB download.</li>
