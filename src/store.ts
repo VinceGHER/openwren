@@ -206,6 +206,8 @@ let listRequest = 0;
 let detailRequest = 0;
 /** Marks the open message read after a pause, when Settings, Mail says so. */
 let readTimer: ReturnType<typeof setTimeout> | undefined;
+/** The open message was marked read or unread since it was opened: opening it no longer changes that. */
+let readSettled = false;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let toastId = 0;
@@ -554,6 +556,7 @@ export const useStore = create<State>((set, get) => {
       }
       const request = ++detailRequest;
       clearTimeout(readTimer);
+      readSettled = false;
       // A message read before (or made ready in advance) shows at once, with the flags the list has now.
       const ready = opened.get(id);
       const order = visible();
@@ -571,11 +574,11 @@ export const useStore = create<State>((set, get) => {
         const neighbours = [order[at + 1], order[at + 2], order[at - 1]].filter(Boolean).map((m) => m.id);
         prefetch([...thread.map((t) => t.id).filter((other) => other !== id), ...neighbours]);
         const markRead = get().settings.mark_read;
-        if (!detail.unread || markRead === "manual") return;
+        if (!detail.unread || readSettled || markRead === "manual") return;
         if (markRead !== "delay") return await get().setFlags(id, { unread: false });
         // Only if it is still open by then: stepping past a message leaves it unread.
         readTimer = setTimeout(() => {
-          if (get().messageId === id) void get().setFlags(id, { unread: false });
+          if (get().messageId === id && get().settings.mark_read !== "manual") void get().setFlags(id, { unread: false });
         }, READ_DELAY);
       } catch (e) {
         if (request === detailRequest) set({ detailError: errorText(e) });
@@ -627,8 +630,11 @@ export const useStore = create<State>((set, get) => {
     },
 
     setFlags: async (id, flags) => {
-      // Marking the open message by hand settles it: the pause must not undo "Mark as unread".
-      if (flags.unread !== undefined && id === get().messageId) clearTimeout(readTimer);
+      // Marking the open message by hand settles it, also while it still loads: opening it must not undo "Mark as unread".
+      if (flags.unread !== undefined && id === get().messageId) {
+        clearTimeout(readTimer);
+        readSettled = true;
+      }
       patch(id, flags); // show the change at once; the engine confirms with a refresh
       try {
         await backend.setFlags(id, flags);

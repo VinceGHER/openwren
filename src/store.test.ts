@@ -61,6 +61,29 @@ describe("marking a message read when it opens", () => {
     expect(unread(a)).toBe(true);
   });
 
+  it.each([undefined, "delay"])("keeps a message unread when it is marked so while it loads (%s)", async (mode) => {
+    choose(mode);
+    // The engine read the message before the choice reached it.
+    const detail = { ...(await backend.getMessage(a)), unread: true };
+    let loaded = () => {};
+    const slow = vi.spyOn(backend, "getMessage").mockImplementationOnce(() => new Promise((resolve) => (loaded = () => resolve(detail))));
+    const opening = store().selectMessage(a);
+    await store().setFlags(a, { unread: true });
+    loaded();
+    await opening;
+    slow.mockRestore();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(unread(a)).toBe(true);
+  });
+
+  it("follows a switch to manual during the pause", async () => {
+    choose("delay");
+    await store().selectMessage(a);
+    choose("manual");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(unread(a)).toBe(true);
+  });
+
   it("leaves it to the reader when set to manual", async () => {
     choose("manual");
     await store().selectMessage(a);
