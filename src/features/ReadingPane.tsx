@@ -209,6 +209,7 @@ export function ReadingPane() {
   const aiAllowed = useStore((s) => s.aiAllowed);
   const summaries = useStore((s) => aiOn(s.settings, "summaries"));
   const answered = useStore((s) => s.answer !== null);
+  const linksOpened = useStore((s) => s.linksOpened);
   const authServer = useStore((s) => s.accounts.find((a) => a.id === s.detail?.accountId)?.authServer);
   const isDraft = useStore((s) => s.folders.find((f) => f.id === s.detail?.folderId)?.role === "drafts");
   const editDraft = useStore((s) => s.editDraft);
@@ -218,7 +219,7 @@ export function ReadingPane() {
   const { setFlags, moveMessages, deleteMessages, selectMessage, forward, openReply, setDialog, showToast, targets } = useStore.getState();
   const now = useMemo(() => new Date(), [m]);
 
-  if (draft) return <Composer key={`${draft.id ?? "new"}-${draft.inReplyTo}-${draft.subject}`} className={shell} />;
+  if (draft) return <Composer key={`${linksOpened}-${draft.id ?? "new"}-${draft.inReplyTo}-${draft.subject}`} className={shell} />;
   // The answer to a question fills the pane until one of its sources is opened.
   if (answered && messageId === null && selectedCount <= 1) return <AnswerPane className={shell} />;
   if (ready && !hasAccounts) {

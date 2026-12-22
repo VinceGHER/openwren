@@ -249,6 +249,17 @@ export function App() {
     return () => window.removeEventListener("keydown", onShortcut);
   }, [init]);
 
+  // A mailto: link clicked in another program. The engine keeps it until the mailbox is on
+  // screen and the welcome screens are done.
+  const ready = useStore((s) => s.ready);
+  const openMailLink = useStore((s) => s.openMailLink);
+  useEffect(() => {
+    if (!ready || welcome) return;
+    const stop = backend.onMailLink(() => void openMailLink());
+    void openMailLink(); // after listening, so a link arriving now is not missed
+    return stop;
+  }, [ready, welcome, openMailLink]);
+
   const font = useStore((s) => fontChoice(s.settings.font));
   const systemFont = useStore((s) => s.systemFont);
   const textSize = useStore((s) => s.settings.text_size ?? "15");

@@ -32,10 +32,11 @@ cat > "$entry" <<EOF
 Type=Application
 Name=OpenWren
 Comment=An open-source desktop mail client
-Exec=$binary
+Exec=$binary %u
 Icon=openwren
 StartupWMClass=openwren
 Categories=Office;Network;Email;
+MimeType=x-scheme-handler/mailto;
 Terminal=false
 EOF
 update-desktop-database "$data/applications" 2>/dev/null || true

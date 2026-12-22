@@ -207,6 +207,10 @@ export interface Backend {
   onSendFailed(listener: (failure: SendFailed) => void): Unsubscribe;
   /** A message went out, but its copy could not be saved in the Sent folder. */
   onSentCopyFailed(listener: (failure: SendFailed) => void): Unsubscribe;
+  /** The `mailto:` link another program last asked OpenWren to open, once; null when there is none. */
+  takeMailLink(): Promise<string | null>;
+  /** Such a link is waiting. */
+  onMailLink(listener: () => void): Unsubscribe;
 }
 
 /** Subscribe to a Tauri event; returns a function that unsubscribes. */
@@ -309,6 +313,8 @@ const tauriBackend: Backend = {
   onProgress: (listener) => subscribe("sync-progress", listener),
   onSendFailed: (listener) => subscribe("send-failed", listener),
   onSentCopyFailed: (listener) => subscribe("sent-copy-failed", listener),
+  takeMailLink: () => invoke("take_mail_link"),
+  onMailLink: (listener) => subscribe("mail-link", listener),
 };
 
 export const backend: Backend = isTauri() ? tauriBackend : sampleBackend;

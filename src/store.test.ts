@@ -106,3 +106,34 @@ describe("marking a message read when it opens", () => {
     expect(unread(a)).toBe(false);
   });
 });
+
+describe("a mailto: link from another program", () => {
+  const open = async (link: string | null) => {
+    const take = vi.spyOn(backend, "takeMailLink").mockResolvedValueOnce(link);
+    await store().openMailLink();
+    take.mockRestore();
+  };
+  beforeEach(async () => {
+    useStore.setState({ accounts: await backend.listAccounts(), draft: null, dialog: null });
+  });
+
+  it("opens a new mail with everything the link names", async () => {
+    useStore.setState({ dialog: "settings" });
+    await open("mailto:a@b.example?cc=c@d.example&bcc=e@f.example&subject=Hi&body=One%0ATwo%0A%0A%3Cb%3E");
+    expect(store().draft).toMatchObject({ to: "a@b.example", cc: "c@d.example", bcc: "e@f.example", subject: "Hi", html: "<p>One<br>Two</p><p>&lt;b&gt;</p>" });
+    expect(store().dialog).toBeNull();
+  });
+
+  it("gets a composer of its own while another mail is being written", async () => {
+    store().compose();
+    const before = store().linksOpened;
+    await open("mailto:a@b.example");
+    expect([store().draft?.to, store().linksOpened]).toEqual(["a@b.example", before + 1]);
+  });
+
+  it("does nothing without a link", async () => {
+    await open(null);
+    await open("https://b.example");
+    expect(store().draft).toBeNull();
+  });
+});

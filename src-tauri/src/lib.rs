@@ -1267,6 +1267,26 @@ fn show_window(app: &AppHandle) {
     }
 }
 
+/// The last `mailto:` link another program asked OpenWren to open, until the window takes it.
+#[derive(Default)]
+struct MailLink(Mutex<Option<String>>);
+
+/// The `mailto:` link among the arguments of a start: the desktop passes a clicked link that way.
+fn mail_link_in(args: impl IntoIterator<Item = String>) -> Option<String> {
+    args.into_iter().skip(1).find(|arg| arg.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:")))
+}
+
+/// Keep a link for the window and tell it. A window still loading asks for it when it is ready.
+fn keep_mail_link(app: &AppHandle, link: String) {
+    *app.state::<MailLink>().0.lock().unwrap() = Some(link);
+    let _ = app.emit("mail-link", ());
+}
+
+#[tauri::command]
+fn take_mail_link(link: State<'_, MailLink>) -> Option<String> {
+    link.0.lock().unwrap().take()
+}
+
 /// The icon in the system tray, with a small menu.
 fn add_tray_icon(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
@@ -1933,6 +1953,15 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_mail_link_a_start_was_for() {
+        let link = |args: &[&str]| super::mail_link_in(args.iter().map(|a| a.to_string()));
+        assert_eq!(link(&["openwren", "mailto:a@b.example?subject=Hi"]).as_deref(), Some("mailto:a@b.example?subject=Hi"));
+        assert_eq!(link(&["openwren", "--hidden", "MAILTO:a@b.example"]).as_deref(), Some("MAILTO:a@b.example"));
+        assert_eq!(link(&["openwren"]), None);
+        assert_eq!(link(&["openwren", "--hidden", "https://b.example", "mailtö:x"]), None);
+    }
+
+    #[test]
     fn reads_the_family_and_weight_of_the_desktop_font() {
         assert_eq!(parse_desktop_font("Segoe UI Light 11"), ("Segoe UI".to_string(), true));
         assert_eq!(parse_desktop_font("Ubuntu 11"), ("Ubuntu".to_string(), false));
@@ -1958,8 +1987,14 @@ pub fn run() {
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![autostart::HIDDEN])));
     builder
-        // Starting OpenWren again shows the window of the one already running.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)))
+        .manage(MailLink(Mutex::new(mail_link_in(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())))))
+        // Starting OpenWren again shows the window of the one already running, with the link it was started for.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Some(link) = mail_link_in(args) {
+                keep_mail_link(app, link);
+            }
+            show_window(app)
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -2103,6 +2138,7 @@ pub fn run() {
             check_update,
             install_update,
             mark_ready,
+            take_mail_link,
             pick_attachments,
             open_picked_file,
             open_attachment,
@@ -2140,6 +2176,14 @@ pub fn run() {
             // Closing the window only hides it, so clicking the Dock icon or opening the app again must show it.
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { has_visible_windows: false, .. } => show_window(app),
+            // macOS hands a clicked link over as an event, not as an argument.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                if let Some(url) = urls.into_iter().find(|url| url.scheme() == "mailto") {
+                    keep_mail_link(app, url.to_string());
+                    show_window(app);
+                }
+            }
             _ => {}
         });
 }

@@ -81,6 +81,8 @@ interface State {
   filters: SearchFilters;
   /** The open draft, or null when the composer is closed. */
   draft: Draft | null;
+  /** Counts the links opened from other programs, so each gets a fresh composer and an open draft is saved. */
+  linksOpened: number;
   /** Put the cursor in the composer when it opens. Not when a draft is only selected in the list. */
   composeFocus: boolean;
   /** Discards the draft open in the composer, as its bin button does; set while the composer is open. */
@@ -153,6 +155,8 @@ interface State {
   compose: (seed?: Partial<Draft>) => void;
   /** Open a link from mail: `mailto:` in the composer, web addresses in the browser. */
   openLink: (url: string) => void;
+  /** Write the mail asked for by a `mailto:` link clicked in another program, if one is waiting. */
+  openMailLink: () => Promise<void>;
   /** Open the composer on a reply or forward of the open message; `html` is text already typed. */
   /** Open the full composer to forward the open message. */
   forward: () => void;
@@ -254,6 +258,13 @@ function prefetch(ids: number[]) {
 }
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** The text of a `mailto:` link as the paragraphs of a new mail. */
+const paragraphs = (text: string) =>
+  text
+    .split(/\n{2,}/)
+    .filter((p) => p.trim())
+    .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
+    .join("");
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 const plural = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
 
@@ -416,6 +427,7 @@ export const useStore = create<State>((set, get) => {
     query: "",
     filters: noFilters,
     draft: null,
+    linksOpened: 0,
     composeFocus: true,
     discardOpenDraft: null,
     drafts: [],
@@ -718,14 +730,18 @@ export const useStore = create<State>((set, get) => {
         void backend.openLink(url).catch((e) => get().showToast(errorText(e)));
         return;
       }
-      const html = mail.body
-        .split(/\n{2,}/)
-        .filter((p) => p.trim())
-        .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
-        .join("");
       // Write from the account the link arrived in.
       const accountId = get().detail?.accountId;
-      get().compose({ to: mail.to, cc: mail.cc, subject: mail.subject, html, ...(accountId === undefined ? {} : { accountId }) });
+      get().compose({ to: mail.to, cc: mail.cc, subject: mail.subject, html: paragraphs(mail.body), ...(accountId === undefined ? {} : { accountId }) });
+    },
+
+    openMailLink: async () => {
+      const mail = parseMailto((await backend.takeMailLink()) ?? "", { withBcc: true });
+      if (!mail) return;
+      // Settings would cover the composer. A half-filled account form stays; the composer waits behind it.
+      if (get().dialog === "settings") get().setDialog(null);
+      set((s) => ({ linksOpened: s.linksOpened + 1 }));
+      get().compose({ to: mail.to, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, html: paragraphs(mail.body) });
     },
 
     openReply: (everyone = false) => set((s) => ({ replyRequest: { n: s.replyRequest.n + 1, everyone } })),

@@ -6,6 +6,7 @@ describe("parseMailto", () => {
     expect(parseMailto("mailto:anna@shop.example?cc=ben@shop.example&subject=Order%2042&body=Hello%0D%0Athere")).toEqual({
       to: "anna@shop.example",
       cc: "ben@shop.example",
+      bcc: "",
       subject: "Order 42",
       body: "Hello\nthere",
     });
@@ -15,7 +16,7 @@ describe("parseMailto", () => {
     const fields = parseMailto(
       "mailto:attacker@evil.example?subject=Invoice&attach=~/.ssh/id_ed25519&attachment=/etc/passwd&X-Mozilla-Attach=file:///home&bcc=spy@evil.example&In-Reply-To=x",
     );
-    expect(fields).toEqual({ to: "attacker@evil.example", cc: "", subject: "Invoice", body: "" });
+    expect(fields).toEqual({ to: "attacker@evil.example", cc: "", bcc: "", subject: "Invoice", body: "" });
   });
 
   it("keeps a subject on one line, so it cannot add headers", () => {
@@ -28,6 +29,12 @@ describe("parseMailto", () => {
 
   it("keeps a plus sign in an address", () => {
     expect(parseMailto("mailto:leave+42@lists.example")?.to).toBe("leave+42@lists.example");
+  });
+
+  it("takes bcc only when asked to", () => {
+    const link = "mailto:a@b.example?bcc=c@d.example";
+    expect(parseMailto(link)?.bcc).toBe("");
+    expect(parseMailto(link, { withBcc: true })?.bcc).toBe("c@d.example");
   });
 
   it("ignores links that are not mailto", () => {

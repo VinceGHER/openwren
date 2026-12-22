@@ -1,15 +1,19 @@
 /**
- * `mailto:` links found in mail open OpenWren's own composer, never another program.
+ * `mailto:` links open OpenWren's own composer: those found in mail, and those other
+ * programs hand over when OpenWren is the default mail app.
  *
- * The link is written by the sender, so only the parts a person can see and change
+ * The link is written by a stranger, so only the parts a person can see and change
  * before sending are taken: who it goes to, who is copied, the subject and the text.
- * Everything else (`bcc`, `attach`, `X-Mozilla-Attach`, extra headers) is dropped:
- * some mail programs have attached local files when a link asked them to.
+ * Everything else (`attach`, `X-Mozilla-Attach`, extra headers) is dropped: some mail
+ * programs have attached local files when a link asked them to. `bcc` is taken only
+ * from other programs' links, and the composer then shows it; in mail it is dropped.
  */
 
 export interface MailtoFields {
   to: string;
   cc: string;
+  /** Always empty unless asked for. */
+  bcc: string;
   subject: string;
   /** Plain text, as written in the link. */
   body: string;
@@ -36,13 +40,14 @@ function addresses(parts: string[]): string {
 }
 
 /** The fields of a `mailto:` link, or null when it is not one. */
-export function parseMailto(url: string): MailtoFields | null {
+export function parseMailto(url: string, { withBcc = false } = {}): MailtoFields | null {
   const text = url.trim();
   if (!/^mailto:/i.test(text)) return null;
   const rest = text.slice("mailto:".length);
   const [path, query = ""] = rest.split(/\?(.*)/s, 2);
   const to = [decode(path)];
   const cc: string[] = [];
+  const bcc: string[] = [];
   let subject = "";
   let body = "";
   for (const pair of query.split("&")) {
@@ -56,6 +61,9 @@ export function parseMailto(url: string): MailtoFields | null {
       case "cc":
         cc.push(value);
         break;
+      case "bcc":
+        if (withBcc) bcc.push(value);
+        break;
       case "subject":
         subject ||= value.replace(/[\r\n]+/g, " ").trim().slice(0, LIMIT.subject);
         break;
@@ -65,5 +73,5 @@ export function parseMailto(url: string): MailtoFields | null {
       // Anything else is ignored on purpose; see the comment at the top.
     }
   }
-  return { to: addresses(to), cc: addresses(cc), subject, body };
+  return { to: addresses(to), cc: addresses(cc), bcc: addresses(bcc), subject, body };
 }

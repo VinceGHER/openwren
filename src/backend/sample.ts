@@ -274,6 +274,9 @@ const aiSummaries = new Map<number, AiAnswer>();
 const contactNotes = new Map<string, string[]>([["laurence@contoso.example", ["Handles expenses and refunds", "Likes short mails, one request each"]]]);
 /** When the preview last "mailed" a sign-in code. */
 let aiCodeAsked = 0;
+/** A `mailto:` link given in the preview's address, until it is taken. */
+let mailLink = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("mailto");
+
 /** When the preview's account counts as paid (Unix ms); 0 before the payment page was opened. */
 let aiPaidFrom = film ? 1 : 0;
 let aiBought: { plan: "ai" | "plus"; period: "month" | "year" } = { plan: "ai", period: "month" };
@@ -664,6 +667,13 @@ export const sampleBackend: Backend = {
   },
   onSendFailed: () => () => {},
   onSentCopyFailed: () => () => {},
+  // Add ?mailto=<encoded link> to the address to see a link from another program open.
+  takeMailLink: async () => {
+    const link = mailLink;
+    mailLink = null;
+    return link;
+  },
+  onMailLink: () => () => {},
   // Add ?update to the address to see the notice in the preview.
   updateStatus: async () => (location.search.includes("update") ? { version: "9.9.9", notes: "Faster search and a new look for conversations.", how: "system", package: "deb" } : null),
   checkUpdate: async () => null,
