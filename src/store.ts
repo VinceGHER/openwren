@@ -204,6 +204,8 @@ export const noFilters: SearchFilters = { accountId: null, hasAttachment: false,
 // Only the latest request of each kind may write its result.
 let listRequest = 0;
 let detailRequest = 0;
+/** Marks the open message read after a pause, when Settings, Mail says so. */
+let readTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let toastId = 0;
@@ -212,6 +214,8 @@ let started = false;
 /** How many messages at the top of a list are made ready in advance. */
 const PREFETCH_TOP = 12;
 const CACHE_SIZE = 300;
+/** How long a message stays open before "After 3 seconds" marks it read. */
+const READ_DELAY = 3000;
 
 interface Opened {
   detail: MessageDetail;
@@ -485,7 +489,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     loadPreferences: async () => {
-      const keys = ["theme", "density", "body_days", "notifications", "undo_seconds", "google_client_id", "google_client_secret", "microsoft_client_id", "block_trackers", "phishing_warnings", "brand_logos", "close_to_tray", "start_at_login", "focused_inbox", "image_senders", "blocked_senders", "font", "text_size", "time_format", "onboarded", "usage_stats", "update_check", "thread_collapsed", "seen_version", "ai_consent", "ai_provider", "ai_region", "ai_account", "ai_trial_notice", "ai_memory", "ai_server", "ai_model", "ai_summaries", "ai_write", "ai_write_open", "ai_ask", "ai_preview", "ai_timing", "ai_thinking", "ai_never_send"];
+      const keys = ["theme", "density", "body_days", "notifications", "undo_seconds", "mark_read", "google_client_id", "google_client_secret", "microsoft_client_id", "block_trackers", "phishing_warnings", "brand_logos", "close_to_tray", "start_at_login", "focused_inbox", "image_senders", "blocked_senders", "font", "text_size", "time_format", "onboarded", "usage_stats", "update_check", "thread_collapsed", "seen_version", "ai_consent", "ai_provider", "ai_region", "ai_account", "ai_trial_notice", "ai_memory", "ai_server", "ai_model", "ai_summaries", "ai_write", "ai_write_open", "ai_ask", "ai_preview", "ai_timing", "ai_thinking", "ai_never_send"];
       const [signatures, signatureDefaults, values] = await Promise.all([
         backend.listSignatures(),
         backend.signatureDefaults(),
@@ -549,6 +553,7 @@ export const useStore = create<State>((set, get) => {
         return;
       }
       const request = ++detailRequest;
+      clearTimeout(readTimer);
       // A message read before (or made ready in advance) shows at once, with the flags the list has now.
       const ready = opened.get(id);
       const order = visible();
@@ -565,7 +570,13 @@ export const useStore = create<State>((set, get) => {
         const at = order.findIndex((m) => m.id === id);
         const neighbours = [order[at + 1], order[at + 2], order[at - 1]].filter(Boolean).map((m) => m.id);
         prefetch([...thread.map((t) => t.id).filter((other) => other !== id), ...neighbours]);
-        if (detail.unread) await get().setFlags(id, { unread: false });
+        const markRead = get().settings.mark_read;
+        if (!detail.unread || markRead === "manual") return;
+        if (markRead !== "delay") return await get().setFlags(id, { unread: false });
+        // Only if it is still open by then: stepping past a message leaves it unread.
+        readTimer = setTimeout(() => {
+          if (get().messageId === id) void get().setFlags(id, { unread: false });
+        }, READ_DELAY);
       } catch (e) {
         if (request === detailRequest) set({ detailError: errorText(e) });
       }
@@ -616,6 +627,8 @@ export const useStore = create<State>((set, get) => {
     },
 
     setFlags: async (id, flags) => {
+      // Marking the open message by hand settles it: the pause must not undo "Mark as unread".
+      if (flags.unread !== undefined && id === get().messageId) clearTimeout(readTimer);
       patch(id, flags); // show the change at once; the engine confirms with a refresh
       try {
         await backend.setFlags(id, flags);

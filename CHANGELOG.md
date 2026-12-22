@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings, Mail has "Mark as read": when a message is opened, after it has been open for 3 seconds, or only when you mark it. With the last two, stepping through the list with the arrow keys leaves the messages you pass unread. It stays "When opened" unless you change it (#47).
+
 ## 0.2.1
 
 - In the welcome screens, using your own AI server and key is now a card beside the OpenWren AI plans, marked Free, instead of a small link below them. Choosing it leads to a button that opens Settings, AI, where you enter the server and key.
