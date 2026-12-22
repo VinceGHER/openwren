@@ -550,6 +550,15 @@ function Mail() {
           ["off", "One list"],
         ]}
       />
+      <Options
+        label="Your own folders and labels"
+        value={settings.custom_folders === "show" ? "show" : "collapse"}
+        onChange={(v) => void setSetting("custom_folders", v)}
+        options={[
+          ["collapse", "Under \"More\""],
+          ["show", "Always show all"],
+        ]}
+      />
     </>
   );
 }

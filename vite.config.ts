@@ -12,5 +12,5 @@ export default defineConfig({
     // The service and the usage counter are projects of their own; their local databases change constantly.
     watch: { ignored: ["**/src-tauri/**", "**/service/**", "**/stats/**", "**/website/**"] },
   },
-  test: { environment: "node", include: ["src/**/*.test.ts"] },
+  test: { environment: "node", include: ["src/**/*.test.{ts,tsx}"] },
 });
