@@ -2001,6 +2001,18 @@ pub fn run() {
                 Ok(()) => app.state::<AppState>().tray.store(true, std::sync::atomic::Ordering::Relaxed),
                 Err(e) => eprintln!("No tray icon: {e}"), // the app works without one; closing the window then quits
             }
+            // On Linux, GTK paints the theme's window background in software under the page on every
+            // frame, over the whole window, although the page covers all of it. On a large display, or
+            // at a scale such as 125 % where GTK draws the window at twice the size, this paint makes
+            // each keystroke reach the screen about one frame later. The window draws nothing of its
+            // own, so skip it.
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(gtk_window) = window.gtk_window() {
+                    use gtk::prelude::WidgetExt;
+                    gtk_window.set_app_paintable(true);
+                }
+            }
             // Started at login: stay in the tray. Without a tray there would be no way back, so show the window.
             let hidden = std::env::args().any(|arg| arg == autostart::HIDDEN) && app.state::<AppState>().tray.load(std::sync::atomic::Ordering::Relaxed);
             if !hidden {

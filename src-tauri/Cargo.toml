@@ -53,9 +53,11 @@ tauri-plugin-updater = "2"
 # Start at login. Linux writes its own autostart entry (src/autostart.rs).
 # Told about sleep and network changes (network.rs). Already part of the Linux build through GTK.
 # zbus asks the desktop portal whether it offers a file chooser (check_file_dialog in lib.rs).
+# gtk turns off the window background GTK paints under the page (setup in lib.rs).
 # Already part of the Linux build through Tauri's plugins.
 [target.'cfg(target_os = "linux")'.dependencies]
 gio = "0.18"
+gtk = "0.18"
 zbus = "5"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
