@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings, Mail can show all your own folders and labels in the folder list at all times, instead of under "More". They stay under "More" unless you change it (#80).
+
 ## 0.2.1
 
 - In the welcome screens, using your own AI server and key is now a card beside the OpenWren AI plans, marked Free, instead of a small link below them. Choosing it leads to a button that opens Settings, AI, where you enter the server and key.

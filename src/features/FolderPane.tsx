@@ -102,14 +102,15 @@ function FolderRow({ folder, label, pinned }: { folder: Folder; label?: string; 
   );
 }
 
-/** An account: its address as a quiet label, its standard folders, and the rest behind "More". */
+/** An account: its address as a quiet label, its standard folders, and the rest behind "More" or, if Settings, Mail says so, always listed. */
 function AccountFolders({ address, folders }: { address: string; folders: Folder[] }) {
   const selectedId = useStore((s) => s.folderId);
   const main = folders.filter((f) => f.role !== "custom");
   const extra = folders.filter((f) => f.role === "custom");
   // Open when the folder being shown is one of the extra ones, so the selection is never hidden.
   const [open, setOpen] = useState(false);
-  const shown = open || extra.some((f) => f.id === selectedId);
+  const showAll = useStore((s) => s.settings.custom_folders === "show");
+  const shown = showAll || open || extra.some((f) => f.id === selectedId);
   return (
     <section className="flex flex-none flex-col gap-px">
       <p className="truncate px-2.5 pt-5 pb-1.5 text-xs text-ink3" title={address}>
@@ -118,7 +119,7 @@ function AccountFolders({ address, folders }: { address: string; folders: Folder
       {main.map((f) => (
         <FolderRow key={f.id} folder={f} />
       ))}
-      {extra.length > 0 && (
+      {extra.length > 0 && !showAll && (
         <button type="button" onClick={() => setOpen(!shown)} aria-expanded={shown} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-ink2 hover:bg-hover">
           <IconDots size={18} stroke={1.6} className="flex-none" />
           {shown ? "Less" : "More"}
