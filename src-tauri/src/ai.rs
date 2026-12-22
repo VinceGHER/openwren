@@ -706,7 +706,7 @@ fn code_in_subject(subject: &str) -> Option<String> {
 /// The code in a mail from the service that is dated `since` (Unix seconds) or later, if that
 /// mail has reached one of the inboxes here. The interface asks while it waits for a code it
 /// has just requested, so the user need not copy it over.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ai_code_from_inbox(state: State<'_, AppState>, since: i64) -> Result<Option<String>> {
     let subjects = db::recent_subjects_from(&db::lock(&state.db), CODE_SENDER, since.max(crate::now() - 600))?;
     Ok(subjects.iter().find_map(|subject| code_in_subject(subject)))
@@ -853,7 +853,7 @@ pub async fn ai_plan(state: State<'_, AppState>, question: String) -> Result<Sea
 }
 
 /// What a request would send, without sending or listing it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ai_preview(state: State<'_, AppState>, request: Request) -> Result<Preview> {
     let conn = db::lock(&state.db);
     let prepared = prepare(&conn, &request)?;
@@ -1034,7 +1034,7 @@ pub async fn ai_run(state: State<'_, AppState>, request: Request, edited: Option
 }
 
 /// The summary already made for a message, so opening it again sends nothing.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ai_summary(state: State<'_, AppState>, message_id: i64) -> Result<Option<Answer>> {
     Ok(db::ai_summary(&db::lock(&state.db), message_id)?.map(|(text, request_id)| Answer { text, subject: None, request_id, held: None, sources: Vec::new(), remembered: Vec::new(), forgotten: Vec::new(), took_ms: None }))
 }
@@ -1048,7 +1048,7 @@ pub struct Requests {
 }
 
 /// The list of requests of the last 30 days, newest first.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ai_requests(state: State<'_, AppState>, limit: u32) -> Result<Requests> {
     let conn = db::lock(&state.db);
     let (sent, held) = db::ai_request_counts(&conn)?;
@@ -1063,7 +1063,7 @@ pub struct Sent {
 }
 
 /// Replace what is remembered about an address, or about the user themself (`ABOUT_YOU`); with none, it is forgotten.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_contact_notes(state: State<'_, AppState>, address: String, notes: Vec<String>) -> Result<()> {
     if !address.contains('@') && address != ABOUT_YOU {
         return Err(Error("Choose a contact by their address.".into()));
@@ -1072,13 +1072,13 @@ pub fn set_contact_notes(state: State<'_, AppState>, address: String, notes: Vec
 }
 
 /// Everything in the memory: each address with its notes, and the user's own under `ABOUT_YOU`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn contacts_with_notes(state: State<'_, AppState>) -> Result<Vec<ContactNotes>> {
     db::contacts_with_notes(&db::lock(&state.db))
 }
 
 /// One request with the text of it that left this computer (without the app's fixed instruction).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ai_request(state: State<'_, AppState>, id: i64) -> Result<Option<Sent>> {
     Ok(db::ai_request_text(&db::lock(&state.db), id)?.map(|(request, text)| Sent { request, text }))
 }

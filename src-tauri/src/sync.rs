@@ -107,13 +107,20 @@ async fn sync_folder(db: &Db, session: &mut Session, account_id: i64, folder_id:
         let fetches = imap::fetch(session, "1:*", "(UID FLAGS)").await?;
         let mut changed = false;
         {
-            let conn = db::lock(db);
+            // Compare with what is stored in one read, then write only the differences in
+            // one transaction: a folder of thousands of messages used to take one statement each.
+            let mut conn = db::lock(db);
+            let stored = db::folder_flags(&conn, folder_id)?;
+            let tx = conn.transaction()?;
             for f in &fetches {
                 if let Some(uid) = f.uid.filter(|uid| local.contains(uid)) {
-                    let (unread, flagged) = imap::flags_of(f);
-                    changed |= db::update_flags(&conn, folder_id, uid, unread, flagged)?;
+                    let flags = imap::flags_of(f);
+                    if stored.get(&uid) != Some(&flags) {
+                        changed |= db::update_flags(&tx, folder_id, uid, flags.0, flags.1)?;
+                    }
                 }
             }
+            tx.commit()?;
         }
         if changed {
             notifier.changed(account_id);
@@ -127,12 +134,12 @@ async fn sync_folder(db: &Db, session: &mut Session, account_id: i64, folder_id:
     let mut done = 0;
     for chunk in new.chunks(HEADER_CHUNK) {
         let fetches = imap::fetch(session, &imap::uid_set(chunk), HEADER_QUERY).await?;
+        // Parse before taking the database, so the lock is held only for the writes.
+        let parsed: Vec<_> = fetches.iter().filter_map(|f| Some((f, f.uid?, parse::parse_header(f.header().unwrap_or_default())))).collect();
         {
             let mut conn = db::lock(db);
             let tx = conn.transaction()?;
-            for f in &fetches {
-                let Some(uid) = f.uid else { continue };
-                let header = parse::parse_header(f.header().unwrap_or_default());
+            for (f, uid, header) in parsed {
                 // A message moved here by the user is already shown; just record its new UID.
                 if let Some(id) = &header.message_id {
                     if db::adopt_placeholder(&tx, folder_id, id, uid)? {
@@ -284,12 +291,14 @@ pub async fn sync_header_info(db: &Db, session: &mut Session, account_id: i64, l
             let uids: Vec<u32> = chunk.iter().map(|i| i.1).collect();
             let fetched = imap::fetch(session, &imap::uid_set(&uids), "(UID BODY.PEEK[HEADER])").await?;
             let found: HashMap<u32, (String, String)> = fetched.iter().filter_map(|f| Some((f.uid?, parse::header_info(f.header()?)))).collect();
-            let conn = db::lock(db);
+            let mut conn = db::lock(db);
+            let tx = conn.transaction()?;
             for (id, uid) in chunk {
                 // A message the server no longer returns is marked as read too, so it is not asked for again.
                 let (auth, unsubscribe) = found.get(uid).cloned().unwrap_or_default();
-                db::set_header_info(&conn, *id, &auth, &unsubscribe)?;
+                db::set_header_info(&tx, *id, &auth, &unsubscribe)?;
             }
+            tx.commit()?;
         }
     }
     Ok(db::missing_header_info(&db::lock(db), account_id, 1)?.len() as u32)
@@ -312,6 +321,11 @@ pub async fn ensure_body(db: &Db, session: &mut Session, message_id: i64) -> Res
 /// `not_older_than` (Unix seconds) limits how far back message text is kept; 0 = everything.
 pub async fn sync_bodies(db: &Db, session: &mut Session, account_id: i64, limit: u32, not_older_than: i64, notifier: &dyn Notifier) -> Result<u32> {
     let missing = db::missing_bodies(&db::lock(db), account_id, limit, not_older_than)?;
+    if missing.is_empty() {
+        return Ok(0);
+    }
+    // Counted once: counting again after every chunk read the whole bodies table each time.
+    let (mut have, all) = db::body_counts(&db::lock(db), account_id)?;
     for chunk in missing.chunks(BODY_CHUNK) {
         let mut by_folder: HashMap<&str, Vec<(i64, u32)>> = HashMap::new();
         for (id, path, uid) in chunk {
@@ -320,7 +334,8 @@ pub async fn sync_bodies(db: &Db, session: &mut Session, account_id: i64, limit:
         for (path, items) in by_folder {
             fetch_bodies(db, session, path, &items).await?;
         }
-        let (have, all) = db::body_counts(&db::lock(db), account_id)?;
+        // Every item now has a body: fetch_bodies stores an empty one for mail the server no longer has.
+        have = (have + chunk.len() as u32).min(all);
         report(notifier, account_id, "bodies", have, all, "");
         notifier.changed(account_id);
     }

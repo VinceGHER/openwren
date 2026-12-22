@@ -110,6 +110,9 @@ const NETWORK_SETTLING: Duration = Duration::from_secs(30);
 
 pub struct AppState {
     db: Db,
+    /// A read-only connection for the window's lists and settings, so they never queue
+    /// behind sync's writes on `db`.
+    reader: Db,
     /// One spare connection per account for things the user is waiting on
     /// (opening a message, changing a flag). Background sync has its own.
     interactive: tokio::sync::Mutex<HashMap<i64, Session>>,
@@ -222,7 +225,7 @@ fn oauth_config(db: &Db, provider: Provider) -> Result<oauth::Config> {
 }
 
 /// The providers whose browser sign-in can be used right now.
-#[tauri::command]
+#[tauri::command(async)]
 fn sign_in_providers(state: State<'_, AppState>) -> Vec<Provider> {
     [Provider::Google, Provider::Microsoft].into_iter().filter(|p| oauth_config(&state.db, *p).is_ok()).collect()
 }
@@ -443,10 +446,10 @@ fn parse_desktop_font(setting: &str) -> (String, bool) {
     (family, light)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo> {
     let (system_font, system_font_light) = desktop_font();
-    let conn = db::lock(&state.db);
+    let conn = db::lock(&state.reader);
     Ok(AppInfo {
         version: app.package_info().version.to_string(),
         schema_version: store::schema_version(&conn)?,
@@ -457,24 +460,24 @@ fn app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_accounts(state: State<'_, AppState>) -> Result<Vec<Account>> {
-    db::list_accounts(&db::lock(&state.db))
+    db::list_accounts(&db::lock(&state.reader))
 }
 
 /// Put the accounts in the order the user chose; the sidebar and Settings list them so.
-#[tauri::command]
+#[tauri::command(async)]
 fn reorder_accounts(state: State<'_, AppState>, ids: Vec<i64>) -> Result<()> {
     db::reorder_accounts(&mut db::lock(&state.db), &ids)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_folders(state: State<'_, AppState>) -> Result<Vec<Folder>> {
-    db::list_folders(&db::lock(&state.db))
+    db::list_folders(&db::lock(&state.reader))
 }
 
 /// Mark every message of a folder as read; -1 means the inboxes of all accounts.
-#[tauri::command]
+#[tauri::command(async)]
 fn mark_folder_read(app: AppHandle, state: State<'_, AppState>, folder_id: i64) -> Result<()> {
     let accounts = db::mark_folder_read(&db::lock(&state.db), folder_id)?;
     for account in accounts {
@@ -487,7 +490,7 @@ fn mark_folder_read(app: AppHandle, state: State<'_, AppState>, folder_id: i64) 
 /// Block the sender of a message (or everyone at their domain): their inbox mail
 /// moves to Junk now, and new mail from them goes there as it arrives.
 /// Returns ids that `undo_moves` accepts for a few seconds (for the moves, not the block).
-#[tauri::command]
+#[tauri::command(async)]
 fn block_sender(app: AppHandle, state: State<'_, AppState>, id: i64, whole_domain: bool) -> Result<Vec<i64>> {
     let ids = {
         let conn = db::lock(&state.db);
@@ -512,7 +515,7 @@ fn block_sender(app: AppHandle, state: State<'_, AppState>, id: i64, whole_domai
 }
 
 /// Show a folder under Favorites, or stop showing it there.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_favorite(app: AppHandle, state: State<'_, AppState>, folder_id: i64, favorite: bool) -> Result<()> {
     db::set_favorite(&db::lock(&state.db), folder_id, favorite)?;
     let _ = app.emit("mail-changed", 0);
@@ -530,7 +533,7 @@ fn wake_account(state: &AppState, account_id: i64) {
 
 /// Save a draft here at once, and on the server shortly after.
 /// `message_id` is given when the draft continues one that is already on the server.
-#[tauri::command]
+#[tauri::command(async)]
 fn save_draft(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, account_id: i64, content: String, message_id: Option<String>) -> Result<i64> {
     let conn = db::lock(&state.db);
     let message_id = match message_id.filter(|m| !m.trim().is_empty()) {
@@ -548,13 +551,13 @@ fn save_draft(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, accou
     Ok(saved)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_drafts(state: State<'_, AppState>) -> Result<Vec<LocalDraft>> {
-    db::list_drafts(&db::lock(&state.db))
+    db::list_drafts(&db::lock(&state.reader))
 }
 
 /// Delete a draft here and on the server (when it is sent or discarded).
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_draft(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<()> {
     if let Some(account_id) = db::delete_draft(&db::lock(&state.db), id)? {
         wake_account(&state, account_id);
@@ -696,19 +699,19 @@ async fn unsubscribe(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_messages(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>, limit: u32, offset: u32, only: Option<String>) -> Result<Vec<MessageSummary>> {
-    db::list_filtered(&db::lock(&state.db), folder_id, focused, only.as_deref(), limit.min(500), offset, now())
+    db::list_filtered(&db::lock(&state.reader), folder_id, focused, only.as_deref(), limit.min(500), offset, now())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_pinned(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>) -> Result<Vec<MessageSummary>> {
-    db::list_pinned(&db::lock(&state.db), folder_id, focused)
+    db::list_pinned(&db::lock(&state.reader), folder_id, focused)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn search_messages(state: State<'_, AppState>, query: String, filters: SearchFilters) -> Result<Vec<MessageSummary>> {
-    db::search(&db::lock(&state.db), &query, &filters, chrono::Utc::now(), 300)
+    db::search(&db::lock(&state.reader), &query, &filters, chrono::Utc::now(), 300)
 }
 
 /// A message with its body. Fetches the body from the server the first time.
@@ -796,7 +799,7 @@ fn accounts_of(db: &Db, ids: &[i64]) -> Vec<i64> {
 
 /// Move messages to a folder (by id) or to a role such as "archive".
 /// Returns ids that `undo_moves` accepts for a few seconds.
-#[tauri::command]
+#[tauri::command(async)]
 fn move_messages(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>, folder_id: Option<i64>, role: Option<String>) -> Result<Vec<i64>> {
     let accounts = accounts_of(&state.db, &ids);
     let mut ops = Vec::new();
@@ -816,7 +819,7 @@ fn move_messages(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>, fold
 }
 
 /// Delete messages: to Deleted items, or permanently when already there.
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_messages(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>) -> Result<Vec<i64>> {
     let accounts = accounts_of(&state.db, &ids);
     let mut ops = Vec::new();
@@ -831,7 +834,7 @@ fn delete_messages(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>) ->
 }
 
 /// Undo moves that have not been sent to the server yet. Returns how many were undone.
-#[tauri::command]
+#[tauri::command(async)]
 fn undo_moves(app: AppHandle, state: State<'_, AppState>, ops: Vec<i64>) -> Result<u32> {
     let mut undone = 0;
     for op in ops {
@@ -843,12 +846,12 @@ fn undo_moves(app: AppHandle, state: State<'_, AppState>, ops: Vec<i64>) -> Resu
     Ok(undone)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn thread_messages(state: State<'_, AppState>, id: i64) -> Result<Vec<MessageSummary>> {
-    db::thread_messages(&db::lock(&state.db), id)
+    db::thread_messages(&db::lock(&state.reader), id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_categories(app: AppHandle, state: State<'_, AppState>, id: i64, categories: Vec<String>) -> Result<()> {
     db::set_categories(&db::lock(&state.db), id, &categories)?;
     let _ = app.emit("mail-changed", 0);
@@ -856,7 +859,7 @@ fn set_categories(app: AppHandle, state: State<'_, AppState>, id: i64, categorie
 }
 
 /// Hide a message until `until` (Unix seconds); None brings it back now.
-#[tauri::command]
+#[tauri::command(async)]
 fn snooze(app: AppHandle, state: State<'_, AppState>, id: i64, until: Option<i64>) -> Result<()> {
     db::set_snooze(&db::lock(&state.db), id, until)?;
     let _ = app.emit("mail-changed", 0);
@@ -994,7 +997,7 @@ async fn update_account(app: AppHandle, state: State<'_, AppState>, id: i64, acc
 }
 
 /// Try one account again now, after a failed sync.
-#[tauri::command]
+#[tauri::command(async)]
 fn retry_account(state: State<'_, AppState>, id: i64) {
     retry_now(&state, id);
 }
@@ -1105,14 +1108,14 @@ async fn send_message(state: State<'_, AppState>, draft: OutgoingDraft) -> Resul
 }
 
 /// Take a message back out of the outbox. False when it has already been sent.
-#[tauri::command]
+#[tauri::command(async)]
 fn cancel_send(state: State<'_, AppState>, id: i64) -> Result<bool> {
     db::remove_outgoing(&db::lock(&state.db), id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_outbox(state: State<'_, AppState>) -> Result<Vec<OutboxItem>> {
-    db::list_outbox(&db::lock(&state.db))
+    db::list_outbox(&db::lock(&state.reader))
 }
 
 /// Put a copy of a sent message into the Sent folder. The connection kept from earlier
@@ -1206,12 +1209,12 @@ async fn outbox_worker(app: AppHandle) {
 
 // ---------- signatures and contacts ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_signatures(state: State<'_, AppState>) -> Result<Vec<Signature>> {
-    db::list_signatures(&db::lock(&state.db))
+    db::list_signatures(&db::lock(&state.reader))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_signature(state: State<'_, AppState>, signature: Signature) -> Result<i64> {
     if signature.name.trim().is_empty() {
         return Err(Error("Give the signature a name.".into()));
@@ -1227,28 +1230,28 @@ fn save_signature(state: State<'_, AppState>, signature: Signature) -> Result<i6
     db::save_signature(&db::lock(&state.db), &clean, &smtp::plain_from_html(&clean.html))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_signature(state: State<'_, AppState>, id: i64) -> Result<()> {
     db::delete_signature(&db::lock(&state.db), id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn signature_defaults(state: State<'_, AppState>) -> Result<Vec<SignatureDefaults>> {
-    db::signature_defaults(&db::lock(&state.db))
+    db::signature_defaults(&db::lock(&state.reader))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_signature_defaults(state: State<'_, AppState>, defaults: SignatureDefaults) -> Result<()> {
     db::set_signature_defaults(&db::lock(&state.db), &defaults)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn suggest_contacts(state: State<'_, AppState>, typed: String) -> Result<Vec<Contact>> {
-    db::suggest_contacts(&db::lock(&state.db), &typed, 8)
+    db::suggest_contacts(&db::lock(&state.reader), &typed, 8)
 }
 
 /// Wake every account's background task so it syncs now.
-#[tauri::command]
+#[tauri::command(async)]
 fn sync_now(state: State<'_, AppState>) {
     // A failing account tries at once instead of finishing its wait.
     for retry in state.retries.lock().unwrap().values() {
@@ -1358,12 +1361,12 @@ async fn oauth_sign_in(app: AppHandle, state: State<'_, AppState>, provider: Pro
 
 // ---------- settings, rules, files ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_setting(state: State<'_, AppState>, key: String) -> Result<Option<String>> {
-    db::get_setting(&db::lock(&state.db), &key)
+    db::get_setting(&db::lock(&state.reader), &key)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_setting(app: AppHandle, state: State<'_, AppState>, key: String, value: String) -> Result<()> {
     db::set_setting(&db::lock(&state.db), &key, &value)?;
     if key == "start_at_login" {
@@ -1372,12 +1375,12 @@ fn set_setting(app: AppHandle, state: State<'_, AppState>, key: String, value: S
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_rules(state: State<'_, AppState>) -> Result<Vec<rules::Rule>> {
-    db::list_rules(&db::lock(&state.db))
+    db::list_rules(&db::lock(&state.reader))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_rule(state: State<'_, AppState>, rule: rules::Rule) -> Result<i64> {
     if rule.name.trim().is_empty() {
         return Err(Error("Give the rule a name.".into()));
@@ -1388,20 +1391,20 @@ fn save_rule(state: State<'_, AppState>, rule: rules::Rule) -> Result<i64> {
     db::save_rule(&db::lock(&state.db), &rule)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_rule(state: State<'_, AppState>, id: i64) -> Result<()> {
     db::delete_rule(&db::lock(&state.db), id)
 }
 
 /// Delete every message from the same sender in the same folder. Returns undo ids.
-#[tauri::command]
+#[tauri::command(async)]
 fn sweep(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<Vec<i64>> {
     let ids = db::same_sender_in_folder(&db::lock(&state.db), id)?;
     delete_messages(app, state, ids)
 }
 
 /// Always show this sender in Focused (or Other), now and for future mail.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_sender_focus(app: AppHandle, state: State<'_, AppState>, id: i64, focused: bool) -> Result<()> {
     let conn = db::lock(&state.db);
     let address = db::set_sender_focus(&conn, id, focused)?;
@@ -1471,7 +1474,7 @@ async fn ask_save_path(app: &AppHandle, suggested: &str) -> Result<Option<std::p
 /// Let the user choose files to attach. Only files chosen here can be attached later.
 /// Open a file the user attached to a message they are writing, to check it before sending.
 /// Only files chosen in the file dialog can be opened this way.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_picked_file(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<()> {
     use tauri_plugin_opener::OpenerExt;
     if !db::was_picked(&db::lock(&state.db), &path)? {
@@ -1673,7 +1676,7 @@ async fn find_update(app: &AppHandle) -> Result<Option<updates::Available>> {
 }
 
 /// The newer version found by the last check, if any.
-#[tauri::command]
+#[tauri::command(async)]
 fn update_status(state: State<'_, AppState>) -> Option<updates::Available> {
     state.update.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -1975,7 +1978,9 @@ pub fn run() {
             }
             let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
             let database = dir.join(DATABASE);
-            let conn = store::open(&database, &database_key(&database)?)?;
+            let key = database_key(&database)?;
+            let conn = store::open(&database, &key)?;
+            let reader = store::open_reader(&database, &key)?;
             // Before any usage request: installations from before the count became a choice keep their setting.
             stats::keep_earlier_default(&conn).map_err(|e| e.0)?;
             // Paths of files once chosen for attaching are a history of the user's files: keep them only while needed.
@@ -1988,6 +1993,7 @@ pub fn run() {
             }
             app.manage(AppState {
                 db: Arc::new(Mutex::new(conn)),
+                reader: Arc::new(Mutex::new(reader)),
                 interactive: Default::default(),
                 wakers: Default::default(),
                 retries: Default::default(),
@@ -2025,15 +2031,21 @@ pub fn run() {
             let tauri::WindowEvent::CloseRequested { api, .. } = event else { return };
             let app = window.app_handle();
             let state = app.state::<AppState>();
-            let conn = db::lock(&state.db);
-            let wanted = db::get_setting(&conn, "close_to_tray").ok().flatten().as_deref() != Some("off");
+            // This runs on the window's thread: read through the reader, which sync never holds.
+            let (wanted, hint_shown) = {
+                let conn = db::lock(&state.reader);
+                (
+                    db::get_setting(&conn, "close_to_tray").ok().flatten().as_deref() != Some("off"),
+                    db::get_setting(&conn, "tray_hint_shown").ok().flatten().is_some(),
+                )
+            };
             if !wanted || !state.tray.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
             api.prevent_close();
             let _ = window.hide();
-            if db::get_setting(&conn, "tray_hint_shown").ok().flatten().is_none() {
-                let _ = db::set_setting(&conn, "tray_hint_shown", "yes");
+            if !hint_shown {
+                let _ = db::set_setting(&db::lock(&state.db), "tray_hint_shown", "yes");
                 let _ = app.notification().builder().title("OpenWren is still running").body("It stays in the tray to tell you about new mail. Use the tray icon to open it or quit.").show();
             }
         })

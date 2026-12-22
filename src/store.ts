@@ -205,6 +205,27 @@ export const noFilters: SearchFilters = { accountId: null, hasAttachment: false,
 let listRequest = 0;
 let detailRequest = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+// One refresh at a time; changes reported while one runs are picked up by one more.
+let refreshing = false;
+let refreshAgain = false;
+
+/** The previous value if the new one is equal, so components reading it do not render again. */
+function same<T>(prev: T, next: T): T {
+  return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+}
+
+/** The new list, keeping each unchanged entry of the previous one, and the previous list itself if nothing changed. */
+function reuse<T extends { id: number }>(prev: T[], next: T[]): T[] {
+  const old = new Map(prev.map((m) => [m.id, m]));
+  let changed = prev.length !== next.length;
+  const merged = next.map((m, i) => {
+    const kept = old.get(m.id);
+    const result = kept && JSON.stringify(kept) === JSON.stringify(m) ? kept : m;
+    if (result !== prev[i]) changed = true;
+    return result;
+  });
+  return changed ? merged : prev;
+}
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let toastId = 0;
 let started = false;
@@ -341,7 +362,7 @@ export const useStore = create<State>((set, get) => {
     const limit = keepLength ? Math.max(PAGE, get().items.length) : PAGE;
     const [items, pinned] = await Promise.all([backend.listMessages(folder.id, focused, limit, 0, only), backend.listPinned(folder.id, focused)]);
     if (request !== listRequest) return;
-    set({ items, pinned, hasMore: items.length === limit });
+    set((s) => ({ items: reuse(s.items, items), pinned: reuse(s.pinned, pinned), hasMore: items.length === limit }));
     prefetch([...pinned, ...items].slice(0, PREFETCH_TOP).map((m) => m.id));
   }
 
@@ -439,7 +460,25 @@ export const useStore = create<State>((set, get) => {
       backend.onChanged(() => {
         // Sync reports changes in bursts; re-read at most a few times a second.
         clearTimeout(refreshTimer);
-        refreshTimer = setTimeout(() => void get().refresh(), 250);
+        const run = async () => {
+          if (refreshing) {
+            refreshAgain = true;
+            return;
+          }
+          refreshing = true;
+          try {
+            await get().refresh();
+          } catch (e) {
+            console.error("refresh failed", e);
+          } finally {
+            refreshing = false;
+            if (refreshAgain) {
+              refreshAgain = false;
+              void run();
+            }
+          }
+        };
+        refreshTimer = setTimeout(() => void run(), 250);
       });
       backend.onProgress((p) => set((s) => ({ progress: { ...s.progress, [p.accountId]: p } })));
       backend.onUpdate((update) => set({ update }));
@@ -480,7 +519,7 @@ export const useStore = create<State>((set, get) => {
           return []; // unreadable draft: leave it out instead of breaking the list
         }
       });
-      set({ accounts, folders, folderId, drafts });
+      set((s) => ({ accounts: same(s.accounts, accounts), folders: same(s.folders, folders), folderId, drafts: same(s.drafts, drafts) }));
       await loadList(true);
     },
 
