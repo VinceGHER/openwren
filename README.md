@@ -342,6 +342,19 @@ Two requests go to the project itself, both set in Settings → Privacy:
 
 Every request the app makes is listed in [PRIVACY.md](PRIVACY.md).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org). The certificate has
+not been issued yet; until then the Windows installer is unsigned.
+
+- **Authors, reviewers and approvers:** [VinceGHER](https://github.com/VinceGHER).
+  Every signing request is approved by hand.
+- **Privacy policy:** [PRIVACY.md](PRIVACY.md).
+
+The full policy is at
+[openwren.app/code-signing-policy](https://openwren.app/code-signing-policy/).
+
 ## Built with
 
 | Part | What it does | Why |

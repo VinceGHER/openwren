@@ -1,0 +1,28 @@
+---
+// A blog post: a Markdown page in src/pages/blog/ with title, description, date and image.
+import Base from './Base.astro';
+
+const { frontmatter, headings } = Astro.props;
+// The line breaks of a code block are written as <br>: Medium's story import, which the posts
+// are cross-posted with, joins the lines of a code block into one otherwise. Browsers show both the same.
+const body = (await Astro.slots.render('default')).replace(/(<pre[^>]*><code[^>]*>)([\s\S]*?)(<\/code><\/pre>)/g, (_, open, code, close) => open + code.replace(/\n$/, '').replaceAll('\n', '<br>') + close);
+const date = new Date(frontmatter.date);
+const shown = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const url = new URL(Astro.url.pathname.endsWith('/') ? Astro.url.pathname : Astro.url.pathname + '/', Astro.site);
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'BlogPosting',
+  headline: frontmatter.title,
+  description: frontmatter.description,
+  datePublished: frontmatter.date,
+  image: new URL(frontmatter.image ?? '/og.png', Astro.site).href,
+  url: url.href,
+  author: { '@type': 'Person', name: 'Vincent' },
+  publisher: { '@type': 'Organization', name: 'OpenWren', url: 'https://openwren.app/' },
+};
+---
+
+<Base frontmatter={frontmatter} headings={headings} image={frontmatter.image} jsonLd={jsonLd}>
+  <p class="post-meta"><a href="/blog/">Blog</a> · <time datetime={frontmatter.date}>{shown}</time> · Vincent</p>
+  <Fragment set:html={body} />
+</Base>

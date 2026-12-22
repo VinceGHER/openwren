@@ -21,6 +21,7 @@ Needs Node.js 22 or later and pnpm. From the project root:
 | `/download/` | `src/pages/download.astro` |
 | `/privacy/` | `src/pages/privacy.md` |
 | `/security/` | `src/pages/security.md` |
+| `/code-signing-policy/` | `src/pages/code-signing-policy.md` (SignPath requires it, linked from the home and download pages) |
 | `/docs/` | `src/pages/docs.md` |
 | `/stats/` | `src/pages/stats.astro` |
 | `/search/` | `src/pages/search.astro` |
@@ -28,7 +29,7 @@ Needs Node.js 22 or later and pnpm. From the project root:
 | `/windows/`, `/mac/`, `/linux/` | `src/pages/windows.astro`, `mac.astro`, `linux.astro` |
 | `/compare/` | `src/pages/compare.astro` |
 | `/outlook-alternative/`, `/thunderbird-alternative/` | `src/pages/outlook-alternative.astro`, `thunderbird-alternative.astro` |
-| `/outlook-search-not-working/` | `src/pages/outlook-search-not-working.astro` |
+| `/blog/outlook-search-not-working/` | `src/pages/blog/outlook-search-not-working.astro` (the old address redirects, see `public/_redirects`) |
 | not found | `src/pages/404.astro` |
 
 The layout, header and footer are in `src/layouts/Base.astro`, which also writes each page's canonical address, link-preview tags and structured data; the sitemap is written by `@astrojs/sitemap` when the site is built. The list of things OpenWren does not do is in `src/components/Limits.astro`, shared by the comparison pages.

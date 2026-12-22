@@ -990,3 +990,23 @@ a.card:hover {
 .prose > .grid-4 + h2 {
   margin-top: 64px;
 }
+
+/* The blog: the date line of a post, and the list of posts. */
+.post-meta {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 0.95rem;
+}
+.post-list {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+.post-list .card h3 {
+  font-size: 1.15rem;
+}
+.prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+}

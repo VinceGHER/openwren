@@ -1,0 +1,42 @@
+---
+import Base from '../../layouts/Base.astro';
+
+interface Post {
+  url: string;
+  frontmatter: { title: string; description: string; date: string };
+}
+// Guides written as .astro pages (for their FAQ markup) are listed here by hand.
+const guides: Post[] = [
+  {
+    url: '/blog/outlook-search-not-working',
+    frontmatter: {
+      title: 'Outlook search not working: how to fix it',
+      description: 'Outlook search finds nothing or misses mail? The fixes that work: check the search scope, rebuild the index on Windows, repair search on Mac.',
+      date: '2026-11-20',
+    },
+  },
+];
+const posts = [...Object.values(import.meta.glob<Post>('./*.md', { eager: true })), ...guides].sort((a, b) => b.frontmatter.date.localeCompare(a.frontmatter.date));
+const shown = (date: string) => new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+---
+
+<Base
+  title="Blog"
+  fullTitle="OpenWren blog: building a private, open-source email client"
+  description="Notes from building OpenWren, a free, open-source email client with private AI: how the AI masks personal details, how search stays fast with Rust and SQLite, and how to use your own model."
+  narrow
+>
+    <h1>Blog</h1>
+    <p class="lead">Notes from building OpenWren: what it does, how it is made, and what I learned on the way.</p>
+    <div class="post-list">
+      {
+        posts.map((post) => (
+          <a class="card" href={`${post.url}/`}>
+            <small class="muted">{shown(post.frontmatter.date)}</small>
+            <h3>{post.frontmatter.title}</h3>
+            <p>{post.frontmatter.description}</p>
+          </a>
+        ))
+      }
+    </div>
+</Base>

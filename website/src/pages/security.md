@@ -20,6 +20,7 @@ Please do not open a public issue for a vulnerability. Include the OpenWren vers
 
 - **apt and dnf repositories:** signed with one OpenWren GPG key. The apt setup on the [download page](/download/) limits that key to the OpenWren repository with `signed-by`.
 - **Key fingerprint:** published on the [download page](/download/#key). Compare it with the key you downloaded before you trust it.
+- **Windows:** the installer is not signed yet. The [code signing policy](/code-signing-policy/) says how it will be.
 
 To show the fingerprint of the key on your computer:
 

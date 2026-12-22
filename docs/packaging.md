@@ -96,6 +96,8 @@ In GitHub:
 
 `release-signing` asks for an approval for each request. During a release, approve two requests in SignPath (Signing Requests): first the app, a few minutes later the installer. The build waits one hour for each.
 
+When the first signed release is out, remove the "not signed yet" notes: `README.md` (Windows, Code signing policy, Known limits) and, in `website/src/pages/`, `download.astro`, `windows.astro`, `security.md` and `code-signing-policy.md`.
+
 The manual workflow `desktop.yml` always signs with `test-signing`, whose certificate Windows does not trust. Use it to try a change to the signing steps without cutting a release.
 
 ## Cutting a release

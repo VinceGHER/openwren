@@ -1,0 +1,3 @@
+# Permanent redirects for pages that moved. Cloudflare serves these before the static files.
+/outlook-search-not-working /blog/outlook-search-not-working/ 301
+/outlook-search-not-working/ /blog/outlook-search-not-working/ 301

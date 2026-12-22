@@ -1,5 +1,5 @@
 ---
-import Base from '../layouts/Base.astro';
+import Base from '../../layouts/Base.astro';
 
 const faq = [
   {
@@ -15,11 +15,29 @@ const faq = [
     a: 'Either the search looks only in the current folder, or the old mail is not stored on your computer. Set the scope to all mailboxes, and for an Exchange or Microsoft 365 account check how much mail Outlook keeps offline.',
   },
 ];
-const jsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'FAQPage',
-  mainEntity: faq.map((item) => ({ '@type': 'Question', name: item.q, acceptedAnswer: { '@type': 'Answer', text: item.a } })),
-};
+// First published 20 November 2026 at /outlook-search-not-working/, which now redirects here.
+const published = '2026-11-20';
+const updated = '2026-12-16';
+const shown = (date: string) => new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: faq.map((item) => ({ '@type': 'Question', name: item.q, acceptedAnswer: { '@type': 'Answer', text: item.a } })),
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BlogPosting',
+    headline: 'Outlook search not working: how to fix it',
+    description: 'Outlook search finds nothing or misses mail? The fixes that work: check the search scope, rebuild the index on Windows, repair search on Mac.',
+    datePublished: published,
+    dateModified: updated,
+    image: 'https://openwren.app/og.png',
+    url: 'https://openwren.app/blog/outlook-search-not-working/',
+    author: { '@type': 'Person', name: 'Vincent' },
+    publisher: { '@type': 'Organization', name: 'OpenWren', url: 'https://openwren.app/' },
+  },
+];
 ---
 
 <Base
@@ -28,6 +46,7 @@ const jsonLd = {
   jsonLd={jsonLd}
   narrow
 >
+  <p class="post-meta"><a href="/blog/">Blog</a> · Updated <time datetime={updated}>{shown(updated)}</time> · Vincent</p>
   <h1>Outlook search not working: how to fix it</h1>
   <p>
     Outlook's search finds nothing, misses messages you can see in the list, or stops at mail from a few months ago.
