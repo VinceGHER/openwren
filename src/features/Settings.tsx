@@ -542,6 +542,16 @@ function Mail() {
         ]}
       />
       <Options
+        label="Mark as read"
+        value={settings.mark_read === "delay" || settings.mark_read === "manual" ? settings.mark_read : "open"}
+        onChange={(v) => void setSetting("mark_read", v)}
+        options={[
+          ["open", "When opened"],
+          ["delay", "After 3 seconds"],
+          ["manual", "Only when I mark it"],
+        ]}
+      />
+      <Options
         label="Focused inbox"
         value={settings.focused_inbox === "off" ? "off" : "on"}
         onChange={(v) => void setSetting("focused_inbox", v)}

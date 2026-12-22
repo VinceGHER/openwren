@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings, Mail has "Mark as read": when a message is opened, after it has been open for 3 seconds, or only when you mark it. With the last two, stepping through the list with the arrow keys leaves the messages you pass unread. It stays "When opened" unless you change it (#47).
 - Settings, Mail can show all your own folders and labels in the folder list at all times, instead of under "More". They stay under "More" unless you change it (#80).
 
 ## 0.2.1
