@@ -76,6 +76,19 @@ describe("marking a message read when it opens", () => {
     expect(unread(a)).toBe(true);
   });
 
+  it("shows a message as read when it is marked so while it loads", async () => {
+    choose("manual");
+    const detail = { ...(await backend.getMessage(a)), unread: true };
+    let loaded = () => {};
+    const slow = vi.spyOn(backend, "getMessage").mockImplementationOnce(() => new Promise((resolve) => (loaded = () => resolve(detail))));
+    const opening = store().selectMessage(a);
+    await store().setFlags(a, { unread: false });
+    loaded();
+    await opening;
+    slow.mockRestore();
+    expect([unread(a), store().detail?.unread]).toEqual([false, false]);
+  });
+
   it("follows a switch to manual during the pause", async () => {
     choose("delay");
     await store().selectMessage(a);

@@ -206,8 +206,8 @@ let listRequest = 0;
 let detailRequest = 0;
 /** Marks the open message read after a pause, when Settings, Mail says so. */
 let readTimer: ReturnType<typeof setTimeout> | undefined;
-/** The open message was marked read or unread since it was opened: opening it no longer changes that. */
-let readSettled = false;
+/** Whether the open message was marked unread (true) or read (false) since it was opened. Opening it no longer changes that. */
+let unreadChoice: boolean | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let toastId = 0;
@@ -556,7 +556,7 @@ export const useStore = create<State>((set, get) => {
       }
       const request = ++detailRequest;
       clearTimeout(readTimer);
-      readSettled = false;
+      unreadChoice = null;
       // A message read before (or made ready in advance) shows at once, with the flags the list has now.
       const ready = opened.get(id);
       const order = visible();
@@ -567,14 +567,15 @@ export const useStore = create<State>((set, get) => {
       try {
         const { detail, thread } = await load(id);
         if (request !== detailRequest) return;
-        set({ detail, thread });
+        // What was loaded may be older than a choice made while it loaded.
+        set({ detail: unreadChoice === null ? detail : { ...detail, unread: unreadChoice }, thread });
         // The reader usually moves on to another message of the conversation, or to a
         // neighbour in the list: have those ready, so they open without a flash.
         const at = order.findIndex((m) => m.id === id);
         const neighbours = [order[at + 1], order[at + 2], order[at - 1]].filter(Boolean).map((m) => m.id);
         prefetch([...thread.map((t) => t.id).filter((other) => other !== id), ...neighbours]);
         const markRead = get().settings.mark_read;
-        if (!detail.unread || readSettled || markRead === "manual") return;
+        if (!detail.unread || unreadChoice !== null || markRead === "manual") return;
         if (markRead !== "delay") return await get().setFlags(id, { unread: false });
         // Only if it is still open by then: stepping past a message leaves it unread.
         readTimer = setTimeout(() => {
@@ -633,7 +634,7 @@ export const useStore = create<State>((set, get) => {
       // Marking the open message by hand settles it, also while it still loads: opening it must not undo "Mark as unread".
       if (flags.unread !== undefined && id === get().messageId) {
         clearTimeout(readTimer);
-        readSettled = true;
+        unreadChoice = flags.unread;
       }
       patch(id, flags); // show the change at once; the engine confirms with a refresh
       try {
