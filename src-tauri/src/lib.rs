@@ -2118,12 +2118,16 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while starting OpenWren")
-        .run(|app, event| {
+        .run(|app, event| match event {
             // Attachments opened during this session were written out unencrypted: remove them on the way out.
-            if let tauri::RunEvent::Exit = event {
+            tauri::RunEvent::Exit => {
                 if let Ok(opened) = opened_attachments_dir(app) {
                     let _ = std::fs::remove_dir_all(opened);
                 }
             }
+            // Closing the window only hides it, so clicking the Dock icon or opening the app again must show it.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { has_visible_windows: false, .. } => show_window(app),
+            _ => {}
         });
 }

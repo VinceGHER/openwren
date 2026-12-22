@@ -89,6 +89,11 @@ export function RichText({ initial, onChange, label, autoFocus, className = "", 
     <div className={`flex min-h-0 flex-col ${className}`}>
       {/* The text comes first in the page so Tab from the field above goes straight into it,
           as in other mail apps; the toolbar is drawn above it and is the next Tab stop after it. */}
+      {/* After each edit, WebKitGTK looks for the start of the text to tell the input method what is
+          around the cursor. It searches back from the text for a place that can be selected, one
+          character at a time. The rest of the window can't be selected, so without this empty
+          selectable line the search goes through every message and folder name shown, on every key. */}
+      <div className="selectable -mb-px h-px flex-none" aria-hidden="true" />
       {/* Scrolling to the end of the text stops there: it does not go on to scroll the message behind the box. */}
       <EditorContent editor={editor} className="rich min-h-0 flex-1 overflow-y-auto overscroll-contain leading-relaxed" />
       <div className="order-first mb-2 flex flex-none flex-wrap items-center gap-1 rounded-[10px] bg-canvas px-2 py-1" role="toolbar" aria-label="Formatting">
