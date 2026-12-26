@@ -2,7 +2,7 @@
 //! with Back, and files. Its other half is PhonePlugin.kt in gen/android.
 //!
 //! Android's file picker gives an address (`content://…`), not a path, and other apps cannot
-//! read ours. So a chosen file is copied into a private folder, and one to be opened is lent out.
+//! read ours. So a chosen file is read and kept encrypted (attached.rs), and one to be opened is lent out.
 
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -68,32 +68,24 @@ pub async fn write_document(app: &AppHandle, document: &FilePath, data: Vec<u8>)
     tokio::task::spawn_blocking(move || std::io::Write::write_all(&mut file, &data)).await?.map_err(|e| Error(format!("Could not save the file: {e}")))
 }
 
-/// Where files chosen to be attached are kept until their message is sent or deleted.
+/// The name and content of a document chosen in Android's file picker.
+pub async fn read_document(app: &AppHandle, document: &FilePath) -> Result<(String, Vec<u8>)> {
+    let (mut file, name) = open_document(app, document, false).await?;
+    tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+        let mut content = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut content)?;
+        Ok((name, content))
+    })
+    .await?
+    .map_err(|e| Error(format!("Could not read the file: {e}")))
+}
+
+/// Where the first test version (0.2.1) kept files chosen to be attached, unencrypted.
 fn attached_dir(app: &AppHandle) -> Result<PathBuf> {
     Ok(app.path().app_data_dir().map_err(|e| Error(e.to_string()))?.join("files").join("attached"))
 }
 
-/// Copy a chosen document into the app's private folder and return where it is.
-pub async fn keep_document(app: &AppHandle, document: &FilePath) -> Result<PathBuf> {
-    let (mut from, name) = open_document(app, document, false).await?;
-    // Only the name itself: it comes from another app and must never choose the folder.
-    let name = Path::new(&name).file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
-    // A new folder for each file, so two with the same name do not meet.
-    let mut random = [0u8; 8];
-    getrandom::fill(&mut random).map_err(|e| Error(format!("No random numbers available: {e}")))?;
-    let dir = attached_dir(app)?.join(format!("{:016x}", u64::from_ne_bytes(random)));
-    let path = dir.join(name);
-    let to = path.clone();
-    tokio::task::spawn_blocking(move || -> std::io::Result<u64> {
-        std::fs::create_dir_all(&dir)?;
-        std::io::copy(&mut from, &mut File::create(&to)?)
-    })
-    .await?
-    .map_err(|e| Error(format!("Could not read the file: {e}")))?;
-    Ok(path)
-}
-
-/// Delete the copies that no draft and no recent choice needs any more. `kept` says which are.
+/// Delete those of its copies that no draft and no recent choice needs any more. `kept` says which are.
 pub fn forget_documents(app: &AppHandle, kept: impl Fn(&str) -> bool) {
     let Ok(folders) = attached_dir(app).and_then(|dir| Ok(std::fs::read_dir(dir)?)) else { return };
     for folder in folders.flatten() {

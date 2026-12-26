@@ -1580,20 +1580,27 @@ async fn pick_attachments(app: AppHandle, state: State<'_, AppState>) -> Result<
     })
     .await??
     .unwrap_or_default();
+    // Android gives an address that stops working, not a path: keep an encrypted copy, as of a dropped file.
     #[cfg(target_os = "android")]
     let paths = {
+        let folder = app.path().app_data_dir().map_err(|e| Error(e.to_string()))?;
         let mut kept = Vec::new();
         for document in &picked {
-            kept.push(phone::keep_document(&app, document).await?.to_string_lossy().into_owned());
+            let (name, content) = phone::read_document(&app, document).await?;
+            let (db, folder) = (state.db.clone(), folder.clone());
+            kept.push(tokio::task::spawn_blocking(move || attached::keep(&db, &folder, &name, content, now())).await??);
         }
         kept
     };
     #[cfg(not(target_os = "android"))]
-    let paths: Vec<String> = picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
-    let conn = db::lock(&state.db);
-    for path in &paths {
-        db::remember_picked(&conn, path)?;
-    }
+    let paths = {
+        let paths: Vec<String> = picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+        let conn = db::lock(&state.db);
+        for path in &paths {
+            db::remember_picked(&conn, path)?;
+        }
+        paths
+    };
     Ok(paths)
 }
 

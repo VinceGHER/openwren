@@ -1,9 +1,11 @@
-//! Files attached to a message being written: reading them, and keeping copies of dropped ones.
+//! Files attached to a message being written: reading them, and keeping copies of dropped ones
+//! and, on Android, of picked ones.
 //!
-//! The page is given a dropped file's name and content, never where it is on disk, so the
-//! content is kept until its message is sent or deleted. Each copy is encrypted with a key of
-//! its own, which is in the database. Its path is `…/files/dropped/<random>/<name>`, but on
-//! disk there is only the file `<random>`: the name is not readable there either.
+//! The page is given a dropped file's name and content, never where it is on disk, and Android's
+//! file picker gives an address that stops working. So the content is kept until its message is
+//! sent or deleted. Each copy is encrypted with a key of its own, which is in the database. Its
+//! path is `…/files/dropped/<random>/<name>`, but on disk there is only the file `<random>`: the
+//! name is not readable there either.
 
 use std::path::{Path, PathBuf};
 
