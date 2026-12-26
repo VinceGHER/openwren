@@ -18,6 +18,24 @@ use crate::error::{Error, Result};
 /// A draft being written is saved within seconds. A copy that nothing uses after this long is left over.
 const UNSAVED_FOR: i64 = 3600;
 
+/// The largest file picked on Android: it is in memory while it is encrypted. The page has the
+/// same limit for dropped files (`DROP_LIMIT` in composeParts.tsx).
+#[cfg(target_os = "android")]
+pub const LIMIT: u64 = 50 * 1024 * 1024;
+
+/// The content of a picked file of at most `limit` bytes. The size its app tells may be missing or
+/// wrong, so reading stops there.
+#[cfg(any(target_os = "android", test))]
+pub fn read_limited(file: &mut impl std::io::Read, name: &str, limit: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut content = Vec::new();
+    file.take(limit + 1).read_to_end(&mut content).map_err(|e| Error(format!("Could not read {name}: {e}")))?;
+    if content.len() as u64 > limit {
+        return Err(Error(format!("{name} is larger than {} MB, too large to attach.", limit / (1024 * 1024))));
+    }
+    Ok(content)
+}
+
 /// True for a row of `dropped_files` that no draft and no message waiting to be sent uses.
 const UNUSED: &str = "NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.content, json_quote(dropped_files.path)) > 0)
     AND (outbox_id IS NULL OR outbox_id NOT IN (SELECT id FROM outbox))";
@@ -156,6 +174,7 @@ pub fn clean(conn: &Connection, data: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
     use std::sync::{Arc, Mutex};
 
     /// A database with one account, and a folder of its own that is removed afterwards.
@@ -199,6 +218,15 @@ mod tests {
         assert!(read(&place.0, &path).unwrap_err().0.contains("damaged"));
         let empty = keep(&place.0, &place.1, "empty.txt", Vec::new(), 1000).unwrap();
         assert!(read(&place.0, &empty).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_picked_file_that_is_too_large_is_refused_without_reading_it_all() {
+        const MB: u64 = 1024 * 1024;
+        assert_eq!(read_limited(&mut std::io::repeat(1).take(MB), "fits.zip", MB).unwrap().len() as u64, MB);
+        // Without an end, reading it all would never return.
+        let refused = read_limited(&mut std::io::repeat(1), "film.mov", MB).unwrap_err();
+        assert!(refused.0.contains("film.mov is larger than 1 MB"));
     }
 
     #[test]

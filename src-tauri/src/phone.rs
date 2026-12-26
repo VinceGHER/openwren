@@ -71,13 +71,11 @@ pub async fn write_document(app: &AppHandle, document: &FilePath, data: Vec<u8>)
 /// The name and content of a document chosen in Android's file picker.
 pub async fn read_document(app: &AppHandle, document: &FilePath) -> Result<(String, Vec<u8>)> {
     let (mut file, name) = open_document(app, document, false).await?;
-    tokio::task::spawn_blocking(move || -> std::io::Result<_> {
-        let mut content = Vec::new();
-        std::io::Read::read_to_end(&mut file, &mut content)?;
+    tokio::task::spawn_blocking(move || {
+        let content = crate::attached::read_limited(&mut file, &name, crate::attached::LIMIT)?;
         Ok((name, content))
     })
     .await?
-    .map_err(|e| Error(format!("Could not read the file: {e}")))
 }
 
 /// Where the first test version (0.2.1) kept files chosen to be attached, unencrypted.
