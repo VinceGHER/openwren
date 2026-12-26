@@ -54,7 +54,7 @@ function Tick({ children }: { children: string }) {
  * one line and the price as it is charged, for the welcome screen. `className` sets the columns:
  * two side by side unless said otherwise.
  */
-export function PlanCards({ plan, period, onChange, detail, className = "grid-cols-2" }: { plan: AiPlan; period: AiPeriod; onChange: (plan: AiPlan) => void; detail?: boolean; className?: string }) {
+export function PlanCards({ plan, period, onChange, detail, className = "grid-cols-2 phone:grid-cols-1" }: { plan: AiPlan; period: AiPeriod; onChange: (plan: AiPlan) => void; detail?: boolean; className?: string }) {
   return (
     <div role="radiogroup" aria-label="Plan" className={`grid gap-2.5 ${className}`}>
       {(["ai", "plus"] as const).map((option) => {

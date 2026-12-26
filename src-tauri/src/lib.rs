@@ -1,5 +1,10 @@
 pub mod actions;
 pub mod ai;
+#[cfg(target_os = "android")]
+mod android_keys;
+#[cfg(target_os = "android")]
+mod phone;
+mod attached;
 pub mod autostart;
 pub mod blocked;
 pub mod db;
@@ -542,7 +547,9 @@ fn save_draft(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, accou
             format!("{}@{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(), address.rsplit('@').next().unwrap_or("openwren.local"))
         }
     };
+    let before = id.map_or(Ok(Vec::new()), |id| attached::in_draft(&conn, id))?;
     let saved = db::save_draft(&conn, id, account_id, &content, &message_id, now())?;
+    let _ = attached::release(&conn, &before); // files taken out of the draft
     db::queue_draft_upload(&conn, account_id, saved, now() + DRAFT_UPLOAD_AFTER)?;
     wake_later(&app, vec![account_id], Duration::from_secs(DRAFT_UPLOAD_AFTER as u64 + 1));
     Ok(saved)
@@ -556,7 +563,14 @@ fn list_drafts(state: State<'_, AppState>) -> Result<Vec<LocalDraft>> {
 /// Delete a draft here and on the server (when it is sent or discarded).
 #[tauri::command]
 fn delete_draft(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<()> {
-    if let Some(account_id) = db::delete_draft(&db::lock(&state.db), id)? {
+    let account = {
+        let conn = db::lock(&state.db);
+        let files = attached::in_draft(&conn, id)?;
+        let account = db::delete_draft(&conn, id)?;
+        let _ = attached::release(&conn, &files);
+        account
+    };
+    if let Some(account_id) = account {
         wake_account(&state, account_id);
         let _ = app.emit("mail-changed", account_id);
     }
@@ -1063,11 +1077,9 @@ async fn send_message(state: State<'_, AppState>, draft: OutgoingDraft) -> Resul
     let (address, display_name, _) = db::account_identity(&db::lock(&state.db), draft.account_id)?;
     let mut files = Vec::new();
     for path in &draft.attachments {
-        if !db::was_picked(&db::lock(&state.db), path)? {
-            return Err(Error(format!("{path} was not chosen with \"Attach\". Remove it and attach it again.")));
-        }
         let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("attachment").to_string();
-        let data = tokio::fs::read(path).await.map_err(|e| Error(format!("Could not read {name}: {e}")))?;
+        let (db, file) = (state.db.clone(), path.clone());
+        let data = tokio::task::spawn_blocking(move || attached::read(&db, &file)).await??;
         files.push(smtp::FilePart { mime_type: smtp::mime_for(&name).to_string(), name, data });
     }
     // Forwarding: the original's attachments are read from the stored message, not from disk.
@@ -1099,7 +1111,13 @@ async fn send_message(state: State<'_, AppState>, draft: OutgoingDraft) -> Resul
         inline,
         ..Default::default()
     })?;
-    let id = db::queue_outgoing(&db::lock(&state.db), draft.account_id, &built.raw, &built.mail_from, &built.recipients, &draft.to, &draft.subject, draft.send_at)?;
+    let id = {
+        let conn = db::lock(&state.db);
+        let id = db::queue_outgoing(&conn, draft.account_id, &built.raw, &built.mail_from, &built.recipients, &draft.to, &draft.subject, draft.send_at)?;
+        // The message is queued: a problem here must not make it look unsent.
+        let _ = attached::queued(&conn, &draft.attachments, id);
+        id
+    };
     state.outbox_wake.notify_one();
     Ok(id)
 }
@@ -1107,7 +1125,12 @@ async fn send_message(state: State<'_, AppState>, draft: OutgoingDraft) -> Resul
 /// Take a message back out of the outbox. False when it has already been sent.
 #[tauri::command]
 fn cancel_send(state: State<'_, AppState>, id: i64) -> Result<bool> {
-    db::remove_outgoing(&db::lock(&state.db), id)
+    let conn = db::lock(&state.db);
+    let removed = db::remove_outgoing(&conn, id)?;
+    if removed {
+        attached::unqueued(&conn, id, now())?;
+    }
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -1187,7 +1210,12 @@ async fn outbox_worker(app: AppHandle) {
                         eprintln!("Sent, but no copy was saved in Sent: {error}");
                         let _ = app.emit("sent-copy-failed", SendFailed { id: item.id, subject: item.subject.clone(), error });
                     }
-                    let _ = db::remove_outgoing(&db::lock(&state.db), item.id);
+                    {
+                        let conn = db::lock(&state.db);
+                        if db::remove_outgoing(&conn, item.id).is_ok() {
+                            let _ = attached::sent(&conn, item.id);
+                        }
+                    }
                     let _ = app.emit("outbox-changed", item.id);
                     if let Some(wake) = state.wakers.lock().unwrap().get(&item.account_id) {
                         wake.notify_one(); // pick up the copy in Sent
@@ -1259,6 +1287,7 @@ fn sync_now(state: State<'_, AppState>) {
     }
 }
 
+#[cfg(desktop)]
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -1277,6 +1306,7 @@ fn mail_link_in(args: impl IntoIterator<Item = String>) -> Option<String> {
 }
 
 /// Keep a link for the window and tell it. A window still loading asks for it when it is ready.
+#[cfg(desktop)]
 fn keep_mail_link(app: &AppHandle, link: String) {
     *app.state::<MailLink>().0.lock().unwrap() = Some(link);
     let _ = app.emit("mail-link", ());
@@ -1288,6 +1318,7 @@ fn take_mail_link(link: State<'_, MailLink>) -> Option<String> {
 }
 
 /// The icon in the system tray, with a small menu.
+#[cfg(desktop)]
 fn add_tray_icon(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     let open = MenuItem::with_id(app, "open", "Open OpenWren", true, None::<&str>)?;
@@ -1476,7 +1507,7 @@ fn zenity_installed() -> bool {
 
 /// Ask the user where to save a file. The dialog is shown by the engine, so the
 /// interface can never name a path on its own.
-async fn ask_save_path(app: &AppHandle, suggested: &str) -> Result<Option<std::path::PathBuf>> {
+async fn ask_save_path(app: &AppHandle, suggested: &str) -> Result<Option<tauri_plugin_dialog::FilePath>> {
     use tauri_plugin_dialog::DialogExt;
     let name = std::path::Path::new(suggested).file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
     let app = app.clone();
@@ -1485,33 +1516,79 @@ async fn ask_save_path(app: &AppHandle, suggested: &str) -> Result<Option<std::p
         Ok(app.dialog().file().set_file_name(name).blocking_save_file())
     })
     .await??;
-    Ok(chosen.and_then(|path| path.into_path().ok()))
+    Ok(chosen)
 }
 
-/// Let the user choose files to attach. Only files chosen here can be attached later.
+/// Write to the place chosen in the "save" dialog.
+async fn write_chosen(_app: &AppHandle, chosen: tauri_plugin_dialog::FilePath, data: Vec<u8>) -> Result<()> {
+    #[cfg(target_os = "android")]
+    return phone::write_document(_app, &chosen, data).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let path = chosen.into_path().map_err(|e| Error(format!("Could not save the file: {e}")))?;
+        tokio::fs::write(&path, data).await.map_err(|e| Error(format!("Could not save the file: {e}")))
+    }
+}
+
+/// Show a file in the program this device uses for its type.
+async fn show_file(app: &AppHandle, path: &std::path::Path, name: &str) -> Result<()> {
+    #[cfg(target_os = "android")]
+    return phone::open_file(app, path).await.map_err(|e| Error(format!("Could not open {name}: {}", e.0)));
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| Error(format!("No program on this computer opens {name}: {e}")))
+    }
+}
+
 /// Open a file the user attached to a message they are writing, to check it before sending.
-/// Only files chosen in the file dialog can be opened this way.
+/// Only files chosen in the file dialog or dropped onto the message can be opened this way.
 #[tauri::command]
-fn open_picked_file(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<()> {
-    use tauri_plugin_opener::OpenerExt;
+async fn open_picked_file(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<()> {
+    if attached::was_dropped(&db::lock(&state.db), &path)? {
+        // Its copy is encrypted: write it out as an attachment that is opened is, for half an hour.
+        let opened = opened_attachments_dir(&app)?;
+        let db = state.db.clone();
+        let readable = tokio::task::spawn_blocking(move || -> Result<_> {
+            let content = attached::read(&db, &path)?;
+            let mut last = std::path::Path::new(&path).components().rev().map(|c| c.as_os_str());
+            let (name, copy) = (last.next().unwrap_or_default(), last.next().unwrap_or_default());
+            let dir = opened.join(copy);
+            write_private(&dir, &dir.join(name), &content).map_err(|e| Error(format!("Could not write the file: {e}")))?;
+            Ok(dir.join(name))
+        })
+        .await??;
+        return show_file(&app, &readable, "that file").await;
+    }
     if !db::was_picked(&db::lock(&state.db), &path)? {
         return Err(Error("Only files you attached can be opened.".into()));
     }
     if !std::path::Path::new(&path).is_file() {
         return Err(Error("That file is no longer where it was when you attached it.".into()));
     }
-    app.opener().open_path(&path, None::<&str>).map_err(|e| Error(format!("No program on this computer opens that file: {e}")))
+    show_file(&app, std::path::Path::new(&path), "that file").await
 }
 
+/// Let the user choose files to attach. Only files chosen here can be attached later.
 #[tauri::command]
 async fn pick_attachments(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<String>> {
     use tauri_plugin_dialog::DialogExt;
+    let dialogs = app.clone();
     let picked = tokio::task::spawn_blocking(move || -> Result<_> {
         check_file_dialog()?;
-        Ok(app.dialog().file().blocking_pick_files())
+        Ok(dialogs.dialog().file().blocking_pick_files())
     })
     .await??
     .unwrap_or_default();
+    #[cfg(target_os = "android")]
+    let paths = {
+        let mut kept = Vec::new();
+        for document in &picked {
+            kept.push(phone::keep_document(&app, document).await?.to_string_lossy().into_owned());
+        }
+        kept
+    };
+    #[cfg(not(target_os = "android"))]
     let paths: Vec<String> = picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
     let conn = db::lock(&state.db);
     for path in &paths {
@@ -1520,13 +1597,27 @@ async fn pick_attachments(app: AppHandle, state: State<'_, AppState>) -> Result<
     Ok(paths)
 }
 
+/// Keep a file the user dropped onto a message they are writing, so that it can be attached.
+/// `data` is its content in base64. Returns the path the copy goes by; it is stored encrypted.
+#[tauri::command]
+async fn keep_dropped_file(app: AppHandle, state: State<'_, AppState>, name: String, data: String) -> Result<String> {
+    use base64::Engine;
+    let folder = app.path().app_data_dir().map_err(|e| Error(e.to_string()))?;
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || -> Result<_> {
+        let content = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| Error(format!("{name} could not be read.")))?;
+        attached::keep(&db, &folder, &name, content, now())
+    })
+    .await?
+}
+
 /// Save one attachment (by its position in the message) where the user chooses. False when cancelled.
 #[tauri::command]
 async fn save_attachment(app: AppHandle, state: State<'_, AppState>, id: i64, index: usize, name: String) -> Result<bool> {
     let Some(path) = ask_save_path(&app, &name).await? else { return Ok(false) };
     let raw = fetch_raw(&state, id).await?;
     let data = parse::attachment_bytes(&raw, index).ok_or(Error("That attachment could not be read.".into()))?;
-    tokio::fs::write(&path, data).await.map_err(|e| Error(format!("Could not save the file: {e}")))?;
+    write_chosen(&app, path, data).await?;
     Ok(true)
 }
 
@@ -1535,7 +1626,7 @@ async fn save_attachment(app: AppHandle, state: State<'_, AppState>, id: i64, in
 async fn save_message(app: AppHandle, state: State<'_, AppState>, id: i64, name: String) -> Result<bool> {
     let Some(path) = ask_save_path(&app, &name).await? else { return Ok(false) };
     let raw = fetch_raw(&state, id).await?;
-    tokio::fs::write(&path, raw).await.map_err(|e| Error(format!("Could not save the file: {e}")))?;
+    write_chosen(&app, path, raw).await?;
     Ok(true)
 }
 
@@ -1672,7 +1763,8 @@ fn look_for_update(app: &AppHandle, forced: bool) {
             return;
         }
         let wanted = db::get_setting(&db::lock(&app.state::<AppState>().db), "update_check").ok().flatten().as_deref() != Some("off");
-        if !wanted || cfg!(debug_assertions) {
+        // A phone gets new versions from its store, and the check knows only computer versions.
+        if !wanted || cfg!(debug_assertions) || cfg!(mobile) {
             NEXT_TRY.store(now() + 3600, Relaxed);
             return;
         }
@@ -1706,6 +1798,7 @@ async fn check_update(app: AppHandle) -> Result<Option<updates::Available>> {
 
 /// Download the newer version, check its signature, install it and start it.
 /// Only for installations the app updates itself; apt and dnf do their own.
+#[cfg(desktop)]
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<()> {
     use tauri_plugin_updater::UpdaterExt;
@@ -1718,17 +1811,25 @@ async fn install_update(app: AppHandle) -> Result<()> {
     app.restart()
 }
 
+/// On a phone the store installs updates.
+#[cfg(mobile)]
+#[tauri::command]
+async fn install_update() -> Result<()> {
+    Err(Error("This copy of OpenWren is updated by your system, not by the app.".into()))
+}
+
 /// How long an opened attachment stays in the temporary folder.
 const OPENED_FOR: Duration = Duration::from_secs(30 * 60);
 
-/// Remove opened attachments that have been lying around for a while.
-/// Called often; looks at the folder about once a minute.
+/// Remove opened attachments that have been lying around for a while, and copies of dropped files nobody uses.
+/// Called often; looks about once a minute.
 fn remove_old_opened_attachments(app: &AppHandle) {
     static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     if now() - LAST.load(std::sync::atomic::Ordering::Relaxed) < 60 {
         return;
     }
     LAST.store(now(), std::sync::atomic::Ordering::Relaxed);
+    let _ = attached::forget_leftovers(&db::lock(&app.state::<AppState>().db), now());
     let Ok(entries) = opened_attachments_dir(app).and_then(|dir| Ok(std::fs::read_dir(dir)?)) else { return };
     for entry in entries.flatten() {
         let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > OPENED_FOR);
@@ -1742,7 +1843,6 @@ fn remove_old_opened_attachments(app: &AppHandle) {
 /// The file is written to a private temporary folder that is emptied when OpenWren starts.
 #[tauri::command]
 async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: i64, index: usize, name: String) -> Result<()> {
-    use tauri_plugin_opener::OpenerExt;
     // Only the file name itself: a name from a message must never choose the folder.
     let name = std::path::Path::new(&name).file_name().and_then(|n| n.to_str()).unwrap_or("attachment").to_string();
     let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -1755,8 +1855,7 @@ async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: i64, in
     let path = dir.join(&name);
     let target = path.clone();
     tokio::task::spawn_blocking(move || write_private(&dir, &target, &data)).await?.map_err(|e| Error(format!("Could not write the file: {e}")))?;
-    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| Error(format!("No program on this computer opens {name}: {e}")))?;
-    Ok(())
+    show_file(&app, &path, &name).await
 }
 
 #[cfg(test)]
@@ -1981,25 +2080,32 @@ mod tests {
     }
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
     // Start at login on macOS and Windows; Linux writes its own entry (autostart.rs).
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let builder = builder.plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![autostart::HIDDEN])));
-    builder
-        .manage(MailLink(Mutex::new(mail_link_in(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())))))
-        // Starting OpenWren again shows the window of the one already running, with the link it was started for.
+    // Starting OpenWren again shows the window of the one already running, with the link it was started for.
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if let Some(link) = mail_link_in(args) {
                 keep_mail_link(app, link);
             }
             show_window(app)
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(phone::init());
+    builder
+        .manage(MailLink(Mutex::new(mail_link_in(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())))))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            android_keys::use_keystore().map_err(|e| format!("OpenWren could not use Android's key store, which protects its mail database: {e}"))?;
             let dir = app.path().app_data_dir()?;
             adopt_old_data(&dir);
             std::fs::create_dir_all(&dir)?;
@@ -2015,6 +2121,9 @@ pub fn run() {
             stats::keep_earlier_default(&conn).map_err(|e| e.0)?;
             // Paths of files once chosen for attaching are a history of the user's files: keep them only while needed.
             let _ = db::forget_old_picks(&conn, now());
+            #[cfg(target_os = "android")]
+            phone::forget_documents(app.handle(), |path| db::was_picked(&conn, path).unwrap_or(true));
+            let _ = attached::clean(&conn, &dir);
             let accounts = db::list_accounts(&conn).map_err(|e| e.0)?;
             // Start at login unless switched off; this also follows the program when it moves.
             autostart::apply(app.handle(), db::get_setting(&conn, "start_at_login").ok().flatten().as_deref() != Some("off"));
@@ -2032,6 +2141,7 @@ pub fn run() {
                 tokens: Default::default(),
                 credentials: Default::default(),
             });
+            #[cfg(desktop)]
             match add_tray_icon(app) {
                 Ok(()) => app.state::<AppState>().tray.store(true, std::sync::atomic::Ordering::Relaxed),
                 Err(e) => eprintln!("No tray icon: {e}"), // the app works without one; closing the window then quits
@@ -2049,9 +2159,12 @@ pub fn run() {
                 }
             }
             // Started at login: stay in the tray. Without a tray there would be no way back, so show the window.
-            let hidden = std::env::args().any(|arg| arg == autostart::HIDDEN) && app.state::<AppState>().tray.load(std::sync::atomic::Ordering::Relaxed);
-            if !hidden {
-                show_window(app.handle());
+            #[cfg(desktop)]
+            {
+                let hidden = std::env::args().any(|arg| arg == autostart::HIDDEN) && app.state::<AppState>().tray.load(std::sync::atomic::Ordering::Relaxed);
+                if !hidden {
+                    show_window(app.handle());
+                }
             }
             tauri::async_runtime::spawn(outbox_worker(app.handle().clone()));
             // After sleep or a network change, connections opened before fail and are made again.
@@ -2078,6 +2191,7 @@ pub fn run() {
                 return;
             }
             api.prevent_close();
+            #[cfg(desktop)]
             let _ = window.hide();
             if db::get_setting(&conn, "tray_hint_shown").ok().flatten().is_none() {
                 let _ = db::set_setting(&conn, "tray_hint_shown", "yes");
@@ -2085,6 +2199,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "android")]
+            phone::set_bars,
+            #[cfg(target_os = "android")]
+            phone::leave,
             app_info,
             list_accounts,
             list_folders,
@@ -2141,6 +2259,7 @@ pub fn run() {
             take_mail_link,
             pick_attachments,
             open_picked_file,
+            keep_dropped_file,
             open_attachment,
             save_message,
             ai::ai_status,

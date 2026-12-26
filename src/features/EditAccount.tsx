@@ -3,6 +3,7 @@ import { useState } from "react";
 import { backend, errorText } from "../backend";
 import { Button, IconButton, fieldBox, fieldCaption } from "../components/ui";
 import { useStore } from "../store";
+import { useBack } from "../lib/back";
 import type { Account, ServerSettings } from "../types";
 import { type Server, ServerRow, toSettings, validPort } from "./AddAccount";
 
@@ -28,6 +29,7 @@ export function EditAccount({ account }: { account: Account }) {
 
   // A save in flight finishes first, so the form cannot be reopened on the account it is changing.
   const close = () => !busy && editAccount(null);
+  useBack(true, close);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

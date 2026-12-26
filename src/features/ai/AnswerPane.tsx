@@ -2,6 +2,7 @@ import { IconLock, IconShieldLock, IconWand } from "@tabler/icons-react";
 import { useState } from "react";
 import { shortTime } from "../../lib/dates";
 import { useStore } from "../../store";
+import { DEVICE } from "../../lib/device";
 import { SentChip } from "./SentChip";
 
 /**
@@ -67,7 +68,7 @@ export function AnswerPane({ className }: { className: string }) {
           <div className="mt-4 flex items-center gap-2.5 rounded-[10px] bg-canvas px-3 py-2 text-[13px] text-ink2">
             <IconShieldLock size={16} className="flex-none" />
             <span className="min-w-0 flex-1">
-              Your question went to the model first, without any mail, to work out what to search for. The search ran on this computer, and the text of {sources.length === 1 ? "this message" : `these ${sources.length} messages`} went to the model, with personal details masked.
+              Your question went to the model first, without any mail, to work out what to search for. The search ran on this {DEVICE}, and the text of {sources.length === 1 ? "this message" : `these ${sources.length} messages`} went to the model, with personal details masked.
             </span>
             <SentChip requestId={result.requestId} />
           </div>

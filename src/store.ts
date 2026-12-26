@@ -99,6 +99,8 @@ interface State {
   /** The message whose source (headers and raw text) is being inspected, if any. */
   sourceOf: number | null;
   settingsPage: SettingsPage;
+  /** Settings was opened on no page in particular: a phone then lists the pages. */
+  settingsSections: boolean;
   /** Latest sync status per account. */
   progress: Record<number, Progress>;
   toast: Toast | null;
@@ -172,7 +174,8 @@ interface State {
   openDraft: (id: number) => void;
   toggleFavorite: (folder: Folder) => Promise<void>;
   markFolderRead: (folder: Folder) => Promise<void>;
-  syncNow: () => void;
+  /** False when the check could not be started; the reason is shown. */
+  syncNow: () => Promise<boolean>;
   /** Queue the draft. `sendAt` (Unix seconds) schedules it; otherwise it leaves after the undo delay. */
   send: (draft: Draft, signature: SavedSignature | undefined, sendAt?: number) => Promise<void>;
   /** Continue writing the open message, which is a draft on the server. */
@@ -438,6 +441,7 @@ export const useStore = create<State>((set, get) => {
     welcome: false,
     welcomeAt: null,
     settingsPage: "accounts",
+    settingsSections: true,
     progress: {},
     toast: null,
     signatures: [],
@@ -800,8 +804,14 @@ export const useStore = create<State>((set, get) => {
       }
     },
 
-    syncNow: () => {
-      void backend.syncNow().catch((e) => get().showToast(errorText(e)));
+    syncNow: async () => {
+      try {
+        await backend.syncNow();
+        return true;
+      } catch (e) {
+        get().showToast(errorText(e));
+        return false;
+      }
     },
 
     editDraft: () => {
@@ -880,7 +890,7 @@ export const useStore = create<State>((set, get) => {
     showSource: (sourceOf) => set({ sourceOf }),
     setWelcome: (welcome, at) => set({ welcome, welcomeAt: at ?? null, dialog: null }),
 
-    setDialog: (dialog, page) => set((s) => ({ dialog, settingsPage: page ?? s.settingsPage })),
+    setDialog: (dialog, page) => set((s) => ({ dialog, settingsPage: page ?? s.settingsPage, settingsSections: page === undefined })),
 
     editAccount: (editingAccount) => set({ editingAccount }),
 

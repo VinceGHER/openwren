@@ -1,16 +1,21 @@
-import { IconAlertTriangle, IconFlag, IconMenu2, IconPaperclip, IconPin, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArchive, IconDots, IconFlag, IconFolderShare, IconMailOpened, IconSquareCheck, IconMenu2, IconPaperclip, IconPin, IconRefresh, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Avatar, CategoryDot, ContextMenu, IconButton, Marked } from "../components/ui";
+import { Avatar, CategoryDot, ContextMenu, IconButton, Marked, Menu } from "../components/ui";
 import { groupLabel, shortTime } from "../lib/dates";
 import { authProblem, nameProblem } from "../lib/privacy";
 import { currentFolder, useStore } from "../store";
 import type { Only } from "../store";
 import type { MessageSummary, StoredDraft } from "../types";
-import { messageMenu } from "./actions";
+import { messageMenu, moveItems } from "./actions";
 import { SearchChips } from "./SearchChips";
 import { MOD, mod } from "../lib/keys";
 import { isQuestion, worthSearching } from "../lib/search";
 import { aiOn } from "../lib/ai";
+import { useBack } from "../lib/back";
+import { isAndroid } from "../lib/device";
+import { useSwipe } from "../lib/swipe";
+import { usePull } from "../lib/pull";
+import { checkMail } from "../lib/checkMail";
 
 /** How long typing must pause before the search runs. */
 const TYPING_PAUSE_MS = 250;
@@ -49,20 +54,28 @@ function Row({ m, now, query, onMenu }: { m: MessageSummary; now: Date; query: s
   const server = useStore((s) => s.accounts.find((a) => a.id === m.accountId)?.authServer);
   const suspicious = useMemo(() => (warn ? (authProblem(m.auth, server) ?? nameProblem(m.fromName, m.fromAddress)) : null), [warn, m.auth, server, m.fromName, m.fromAddress]);
   const date = new Date(m.date * 1000);
-  return (
+  // On Android: right archives, left deletes. Not from the folder it would go to.
+  const role = useStore((s) => s.folders.find((f) => f.id === m.folderId)?.role);
+  useSwipe(
+    row,
+    isAndroid,
+    (way) => role !== (way === "right" ? "archive" : "trash"),
+    (way) => void (way === "right" ? useStore.getState().moveMessages([m.id], { role: "archive" }) : useStore.getState().deleteMessages([m.id])),
+  );
+  const line = (
     <div
       ref={row}
       role="option"
       aria-selected={ticked}
       tabIndex={0}
-      draggable
+      draggable={!isAndroid}
       onDragStart={(e) => {
         const s = useStore.getState();
         const ids = s.selected.includes(m.id) ? s.selected : [m.id];
         e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ ids, accountId: m.accountId }));
         e.dataTransfer.effectAllowed = "move";
       }}
-      onClick={(e) => void selectMessage(m.id, e.ctrlKey || e.metaKey ? "toggle" : e.shiftKey ? "range" : "single")}
+      onClick={(e) => void selectMessage(m.id, e.ctrlKey || e.metaKey || picking(useStore.getState()) ? "toggle" : e.shiftKey ? "range" : "single")}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.clientX, e.clientY, m);
@@ -73,7 +86,7 @@ function Row({ m, now, query, onMenu }: { m: MessageSummary; now: Date; query: s
       style={{ paddingTop: "var(--row-pad)", paddingBottom: "var(--row-pad)" }}
       // Rows run edge to edge and are divided by hairlines. Unread mail is bold, with a dot and a blue time;
       // once read, the sender and subject drop to regular weight and the subject turns grey.
-      className={`flex cursor-default gap-3 border-b border-edge px-4 ${open || ticked ? "bg-sel" : "hover:bg-hover"}`}
+      className={`flex cursor-default gap-3 border-b border-edge px-4 touch:relative touch:touch-pan-y ${open || ticked ? "bg-sel" : "hover:bg-hover touch:bg-card"}`}
     >
       <Avatar name={m.fromName} address={m.fromAddress} auth={m.auth} accountId={m.accountId} />
       <div className="min-w-0 flex-1">
@@ -103,6 +116,49 @@ function Row({ m, now, query, onMenu }: { m: MessageSummary; now: Date; query: s
         {/* A non-breaking space keeps the row height while the preview is still downloading. */}
         <div className={`truncate ${m.unread ? "text-ink2" : "text-ink3"}`}>{query ? `${m.folderName} · ${m.accountAddress}` : m.preview || " "}</div>
       </div>
+    </div>
+  );
+  if (!isAndroid) return line;
+  return (
+    // What the swipe will do shows behind the row as it moves aside.
+    <div className="group/swipe relative overflow-hidden data-[swipe=left]:bg-danger data-[swipe=right]:bg-brand">
+      <div className="absolute inset-0 hidden items-center justify-between px-6 text-card group-data-[swipe=left]/swipe:flex group-data-[swipe=right]/swipe:flex" aria-hidden="true">
+        <IconArchive size={22} className="group-data-[swipe=left]/swipe:invisible" />
+        <IconTrash size={22} className="group-data-[swipe=right]/swipe:invisible" />
+      </div>
+      {line}
+    </div>
+  );
+}
+
+/** On Android there is no Ctrl key: once a message was picked with "Select", a tap adds or removes others. */
+function picking(s: { selected: number[]; messageId: number | null }): boolean {
+  return isAndroid && s.selected.length > (s.messageId === null ? 0 : 1);
+}
+
+/** In place of the search box while messages are being picked. */
+function PickedBar({ first }: { first: MessageSummary | undefined }) {
+  const ids = useStore((s) => s.selected);
+  const { closeMessage, moveMessages, deleteMessages, setFlags } = useStore.getState();
+  const more = first ? messageMenu(first).filter((item) => item === "divider" || !("label" in item && ["Archive", "Delete", "Mark as read"].includes(item.label))) : [];
+  return (
+    <div className="flex h-11 items-center" role="toolbar" aria-label="Selected messages">
+      <IconButton label="Stop selecting" className="-ml-2" onClick={closeMessage}>
+        <IconX size={20} />
+      </IconButton>
+      <span className="min-w-0 flex-1 truncate pl-1 text-base text-ink" role="status">
+        {ids.length} selected
+      </span>
+      <IconButton label="Archive" onClick={() => void moveMessages(ids, { role: "archive" })}>
+        <IconArchive size={20} />
+      </IconButton>
+      <IconButton label="Delete" onClick={() => void deleteMessages(ids)}>
+        <IconTrash size={20} />
+      </IconButton>
+      <IconButton label="Mark as read" onClick={() => (ids.forEach((id) => void setFlags(id, { unread: false })), closeMessage())}>
+        <IconMailOpened size={20} />
+      </IconButton>
+      {first && <Menu label="More actions" button={<IconDots size={20} />} items={[{ label: "Move to", icon: <IconFolderShare size={16} />, submenu: moveItems(first) }, ...more]} />}
     </div>
   );
 }
@@ -171,12 +227,40 @@ function DraftRow({ d, now, prev, next }: { d: StoredDraft; now: Date; prev?: nu
       </div>
       {/* The open draft is discarded from the composer, which knows about unsaved typing. */}
       {!open && (
-        <div className="absolute top-6 right-1.5 hidden rounded-lg bg-card shadow-sm group-hover:flex" onClick={(e) => e.stopPropagation()}>
-          <IconButton label="Discard draft" className="size-7" onClick={() => void deleteDraft(d.id)}>
+        <div className="absolute top-6 right-1.5 hidden touch:top-5 touch:flex rounded-lg bg-card shadow-sm group-hover:flex" onClick={(e) => e.stopPropagation()}>
+          <IconButton label="Discard draft" className="size-7 touch:size-9" onClick={() => void deleteDraft(d.id)}>
             <IconTrash size={16} />
           </IconButton>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The list itself. Pulling it down at the top, with a finger, a trackpad or the wheel, checks for
+ * new mail like the button beside Settings; the spinner stays out until that is done.
+ */
+function PullList({ children, ...props }: React.ComponentProps<"div">) {
+  const list = useRef<HTMLDivElement>(null);
+  const spinner = useRef<HTMLDivElement>(null);
+  const hasAccounts = useStore((s) => s.accounts.length > 0);
+  const [said, setSaid] = useState("");
+  const running = usePull(list, spinner, hasAccounts, async () => {
+    setSaid("Checking for new mail…");
+    setSaid((await checkMail()) ?? "Up to date");
+  });
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={list} {...props}>
+        {children}
+      </div>
+      <div ref={spinner} className="pull-spinner" aria-hidden="true">
+        <IconRefresh size={20} stroke={1.8} className={running ? "animate-spin [animation-direction:reverse] motion-reduce:animate-pulse" : "[transform:rotate(calc(var(--turn,0deg)*-1))] motion-reduce:transform-none"} />
+      </div>
+      <span className="sr-only" role="status">
+        {said}
+      </span>
     </div>
   );
 }
@@ -248,7 +332,18 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
     return () => window.removeEventListener("keydown", onKey);
   }, [covered]);
   const searchServer = useStore((s) => s.searchServer);
+  // Android's Back leaves the search or the selection before it leaves OpenWren.
+  useBack(query !== "", () => type(""));
+  const selecting = useStore(picking);
+  useBack(selecting, () => useStore.getState().closeMessage());
+  const firstPicked = useStore((s) => (selecting ? s.items.find((m) => s.selected.includes(m.id)) ?? s.pinned.find((m) => s.selected.includes(m.id)) : undefined));
   const [menu, setMenu] = useState<{ x: number; y: number; m: MessageSummary } | null>(null);
+  /** Start picking messages with this one, or go on with it. */
+  const pick = (id: number) => {
+    const s = useStore.getState();
+    if (!picking(s)) s.closeMessage();
+    void s.selectMessage(id, "toggle");
+  };
   // Refreshed whenever the list changes, so "Today" stays right overnight.
   const now = useMemo(() => new Date(), [items]);
   const focusedInbox = useStore((s) => s.settings.focused_inbox !== "off");
@@ -271,15 +366,16 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
   const empty = items.length === 0 && pinned.length === 0 && drafts.length === 0;
   return (
     <section className={`flex flex-col overflow-hidden bg-card ${covered ? "invisible absolute inset-0" : "flex-none"}`} style={covered ? undefined : { width }} aria-label="Messages">
-      <div className="flex-none border-b border-edge px-4 pt-3.5 pb-3">
-        <div className="flex items-center gap-1.5">
+      <div className="flex-none border-b border-edge px-4 pt-3.5 pb-3 touch:px-3 touch:pt-2">
+        {selecting && <PickedBar first={firstPicked} />}
+        <div className={selecting ? "hidden" : "flex items-center gap-1.5"}>
         {/* In a narrow window the folder pane is tucked away; this brings it back. */}
         {onShowFolders && (
           <IconButton label="Folders" className="-ml-1.5 flex-none" onClick={onShowFolders}>
             <IconMenu2 size={19} />
           </IconButton>
         )}
-        <label className={`flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-3 ${typed ? "bg-card ring-1 ring-line" : "bg-canvas focus-within:bg-card focus-within:ring-1 focus-within:ring-line"}`}>
+        <label className={`flex h-9 touch:h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-3 ${typed ? "bg-card ring-1 ring-line" : "bg-canvas focus-within:bg-card focus-within:ring-1 focus-within:ring-line"}`}>
           <IconSearch size={16} className="flex-none text-ink3" />
           <input
             ref={search}
@@ -298,13 +394,18 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
             aria-label="Search mail"
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink3"
           />
-          {asks && !answer && <span className="flex-none rounded-md bg-soft px-1.5 py-0.5 text-[11px] whitespace-nowrap text-on-soft">Enter to ask</span>}
+          {asks && !answer && !isAndroid && <span className="flex-none rounded-md bg-soft px-1.5 py-0.5 text-[11px] whitespace-nowrap text-on-soft">Enter to ask</span>}
+          {asks && !answer && isAndroid && (
+            <button type="button" className="h-8 flex-none rounded-md bg-soft px-3 text-[13px] text-on-soft" onClick={() => (commit(typed), void ask(typed))}>
+              Ask
+            </button>
+          )}
           {typed ? (
             <button type="button" aria-label="Clear search" className="flex-none text-ink3 hover:text-ink" onClick={() => type("")}>
               <IconX size={16} />
             </button>
           ) : (
-            <span className="flex-none text-[11px] text-ink3">{MOD} K</span>
+            !isAndroid && <span className="flex-none text-[11px] text-ink3">{MOD} K</span>
           )}
         </label>
         </div>
@@ -336,7 +437,7 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
                 type="button"
                 aria-pressed={only === value}
                 onClick={() => setOnly(value)}
-                className={`h-7 rounded-full px-3 text-[13px] ${only === value ? "bg-soft text-brand" : "border border-edge text-ink2 hover:bg-hover"}`}
+                className={`h-7 touch:h-9 rounded-full px-3 touch:px-4 text-[13px] ${only === value ? "bg-soft text-brand" : "border border-edge text-ink2 hover:bg-hover"}`}
               >
                 {name}
               </button>
@@ -344,8 +445,8 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
           </div>
         )}
       </div>
-      <div
-        className="min-h-0 flex-1 overflow-y-auto pb-1.5"
+      <PullList
+        className="min-h-0 flex-1 overflow-y-auto pb-1.5 phone:pb-24"
         role="listbox"
         aria-multiselectable
         aria-label="Message list"
@@ -388,8 +489,8 @@ export function MessageList({ width, covered = false, onShowFolders }: { width: 
             Search the server for more
           </button>
         )}
-      </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={messageMenu(menu.m)} onClose={() => setMenu(null)} />}
+      </PullList>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={isAndroid ? [{ label: "Select", icon: <IconSquareCheck size={16} />, onSelect: () => pick(menu.m.id) }, "divider", ...messageMenu(menu.m)] : messageMenu(menu.m)} onClose={() => setMenu(null)} />}
     </section>
   );
 }

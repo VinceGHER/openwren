@@ -579,6 +579,7 @@ pub async fn chat(config: &Config, key: Option<&str>, system: &str, user: &str) 
         if config.ours.is_some() {
             return Err(Error(match status.as_u16() {
                 401 | 403 => "OpenWren AI no longer accepts this sign-in. Sign in again in Settings, AI.".into(),
+                402 if cfg!(target_os = "android") => "Your OpenWren AI subscription is not running.".into(),
                 402 => "Your OpenWren AI subscription is not running. Settings, AI shows how to start it again.".into(),
                 // Its own sentence, such as when a usage limit lifts.
                 _ if !said.is_empty() => said,

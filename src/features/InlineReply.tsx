@@ -11,7 +11,7 @@ import type { Editor } from "@tiptap/react";
 import { aiOn } from "../lib/ai";
 import { Assist, WriteButton } from "./ai/Assist";
 import { useHeld } from "./ai/useHeld";
-import { AttachButton, FileChip, SignatureSelect, useDraftSaving, useSignature } from "./composeParts";
+import { AttachButton, DropHint, FileChip, SignatureSelect, useDraftSaving, useFileDrop, useSignature } from "./composeParts";
 
 /** A reply to `m` saved earlier from this box or the composer, to carry on with. */
 function savedReply(m: MessageDetail): Draft | undefined {
@@ -157,6 +157,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
 
   async function submit() {
     if (busy) return;
+    if (drop.adding) return setError("A file is still being attached. Send once it is listed.");
     if (empty() && files.length === 0) return focusEditor();
     setError("");
     setBusy(true);
@@ -185,13 +186,19 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
 
   async function attach() {
     try {
-      const picked = await backend.pickFiles();
-      setFiles((f) => [...f, ...picked.filter((p) => !f.includes(p))]);
-      touch();
+      addFiles(await backend.pickFiles());
     } catch (e) {
       showToast(errorText(e));
     }
   }
+  function addFiles(paths: string[]) {
+    setError("");
+    setFiles((f) => [...f, ...paths.filter((p) => !f.includes(p))]);
+    touch();
+    // Dropped on the one line of a closed box: open it, to show them.
+    setOpen((o) => (o === "closed" ? "asked" : o));
+  }
+  const drop = useFileDrop(addFiles, showToast);
 
   // A reply saved from the full composer may have copies; they go along, so they are shown.
   const to = [recipients.to, recipients.cc && `cc ${recipients.cc}`, start.bcc && `bcc ${start.bcc}`].filter(Boolean).join(", ");
@@ -201,8 +208,10 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
       <button
         type="button"
         onClick={() => setOpen("asked")}
-        className={`${closedBox} hover:border-line`}
+        className={`${closedBox} relative hover:border-line`}
+        {...drop.target}
       >
+        {drop.over && <DropHint />}
         <IconCornerUpLeft size={17} stroke={1.6} />
         <span className="truncate">Reply to {m.fromName || m.fromAddress}</span>
       </button>
@@ -212,8 +221,9 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
   return (
     <div
       ref={box}
-      className="flex flex-none flex-col rounded-[14px] border border-line px-4 pt-3 pb-2.5"
+      className="relative flex flex-none flex-col rounded-[14px] border border-line px-4 pt-3 pb-2.5 phone:px-3"
       onBlur={leave}
+      {...drop.target}
       aria-label={`Reply to ${m.fromName || m.fromAddress}`}
       role="group"
       // Capture: send before the editor turns Ctrl+Enter into a line break.
@@ -225,9 +235,10 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
         }
       }}
     >
+      {drop.over && <DropHint />}
       <div className="mb-2 flex items-center gap-2 text-[13px] text-ink3">
         <span className="min-w-0 flex-1 truncate">To {to}</span>
-        <span role="status">{saved ? "Draft saved" : ""}</span>
+        <span role="status">{drop.adding ? "Attaching…" : saved ? "Draft saved" : ""}</span>
       </div>
       {/* Attachments above the text, as in the reading pane and the composer. */}
       {files.length > 0 && (
@@ -306,7 +317,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
         <IconButton label="Open in the composer (Cc, Bcc, send later)" onClick={() => void expand()}>
           <IconArrowsMaximize size={18} />
         </IconButton>
-        <button type="button" className="ml-1 rounded-lg bg-ink px-4 py-1.5 text-card hover:opacity-90" onClick={() => void submit()}>
+        <button type="button" className="ml-1 rounded-lg bg-ink px-4 py-1.5 touch:py-2.5 text-card hover:opacity-90" onClick={() => void submit()}>
           {busy ? "Sending…" : "Send"}
         </button>
       </div>

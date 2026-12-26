@@ -1,4 +1,4 @@
-import { IconArrowLeft } from "@tabler/icons-react";
+import { IconArrowLeft, IconPencil } from "@tabler/icons-react";
 import { useCallback, useEffect, useState } from "react";
 import { AddAccount } from "../features/AddAccount";
 import { EditAccount } from "../features/EditAccount";
@@ -16,6 +16,8 @@ import { fontChoice, fontStack } from "../lib/font";
 import { useStore } from "../store";
 import { isMac, mod } from "../lib/keys";
 import { REPOSITORY } from "../lib/links";
+import { goBack, useBack } from "../lib/back";
+import { isAndroid, usePhone } from "../lib/device";
 import { backend } from "../backend";
 
 /** Window widths, in CSS pixels, from which the folder pane and the reading pane get a place of their own. */
@@ -31,6 +33,9 @@ function useWindowWidth(): number {
   }, []);
   return width;
 }
+
+/** "rgb(27, 30, 36)", as the browser says it, to "#1b1e24", as Android reads it. */
+const hexColour = (rgb: string) => `#${(rgb.match(/\d+/g) ?? []).slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
@@ -130,13 +135,13 @@ function ToastBar() {
   const text = left === null ? toast.text : left === 0 ? "Sending…" : `Sending in ${left} ${left === 1 ? "second" : "seconds"}`;
   const action = left === 0 ? undefined : toast.action;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center px-4">
+    <div className="pointer-events-none absolute inset-x-0 bottom-5 phone:bottom-24 z-20 flex justify-center px-4">
       <div role="status" className="pointer-events-auto flex max-w-xl items-center gap-3 rounded-full border border-edge bg-card py-2 pr-2 pl-4 shadow-lg">
         <span className="selectable tabular-nums">{text}</span>
         {action && (
           <button
             type="button"
-            className="rounded-full bg-soft px-3 py-1 font-semibold text-on-soft"
+            className="rounded-full bg-soft px-3 py-1 touch:px-4 touch:py-2.5 font-semibold text-on-soft"
             onClick={() => {
               const run = action.run;
               dismiss();
@@ -146,7 +151,7 @@ function ToastBar() {
             {action.label}
           </button>
         )}
-        <button type="button" aria-label="Dismiss" className="rounded-full px-2 py-1 text-ink2 hover:bg-hover" onClick={dismiss}>
+        <button type="button" aria-label="Dismiss" className="rounded-full px-2 py-1 touch:px-3.5 touch:py-2.5 text-ink2 hover:bg-hover" onClick={dismiss}>
           ✕
         </button>
       </div>
@@ -164,6 +169,7 @@ function WhatsNewDialog() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [news, dismiss]);
+  useBack(news !== null, dismiss);
   if (!news) return null;
   const shown = news.highlight;
   // Someone who already has OpenWren AI is not sent to its offer.
@@ -249,6 +255,21 @@ export function App() {
     return () => window.removeEventListener("keydown", onShortcut);
   }, [init]);
 
+  // A file dropped where nothing takes it would replace OpenWren's page with the file.
+  useEffect(() => {
+    const refuse = (e: DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", refuse);
+    window.addEventListener("drop", refuse);
+    return () => {
+      window.removeEventListener("dragover", refuse);
+      window.removeEventListener("drop", refuse);
+    };
+  }, []);
+
   // A mailto: link clicked in another program. The engine keeps it until the mailbox is on
   // screen and the welcome screens are done.
   const ready = useStore((s) => s.ready);
@@ -278,7 +299,15 @@ export function App() {
     if (theme === "system") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", theme);
     root.setAttribute("data-density", density);
+    if (!isAndroid) return;
+    // The strips behind Android's own bars continue the page.
+    const match = window.matchMedia("(prefers-color-scheme: dark)");
+    const paint = () => void backend.setBars(hexColour(getComputedStyle(document.body).backgroundColor), theme === "dark" || (theme === "system" && match.matches)).catch(() => {});
+    paint();
+    match.addEventListener("change", paint);
+    return () => match.removeEventListener("change", paint);
   }, [theme, density]);
+  useEffect(() => (isAndroid ? backend.onBack(() => goBack() || void backend.leave()) : undefined), []);
 
   const [folderWidth, setFolderWidth] = useState(220);
   const [listWidth, setListWidth] = useState(340);
@@ -298,6 +327,14 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [foldersOpen]);
+  useBack(onePane && reading, closeMessage);
+  useBack(foldersOpen, () => setFoldersOpen(false));
+  const phone = usePhone();
+  const compose = useStore((s) => s.compose);
+  const picked = useStore((s) => s.selected.length > 0);
+  const hasAccounts = useStore((s) => s.accounts.length > 0);
+  // On a phone an open message or draft has Back in its own row of buttons (see BackButton).
+  const ownBack = useStore((s) => phone && (s.draft !== null || (s.detail !== null && s.detailError === null)));
   // The reading pane keeps at least 360 px beside the list.
   const listMax = drawer ? Math.max(260, Math.min(560, windowWidth - 360)) : 560;
   const showFolders = drawer ? () => setFoldersOpen(true) : undefined;
@@ -313,7 +350,7 @@ export function App() {
         {drawer && foldersOpen && (
           <div className="absolute inset-0 z-10 flex bg-black/30" onMouseDown={(e) => e.target === e.currentTarget && setFoldersOpen(false)}>
             <div className="flex shadow-xl">
-              <FolderPane width={Math.min(folderWidth, windowWidth - 56)} onChoose={() => setFoldersOpen(false)} />
+              <FolderPane width={Math.min(isAndroid ? 300 : folderWidth, windowWidth - 56)} onChoose={() => setFoldersOpen(false)} />
             </div>
           </div>
         )}
@@ -324,9 +361,9 @@ export function App() {
         </ErrorBoundary>
         {!onePane && <Resizer value={Math.min(listWidth, listMax)} min={260} max={listMax} onChange={setListWidth} label="Resize message list" />}
         <div className={onePane && !reading ? "hidden" : "flex min-w-0 flex-1 flex-col"}>
-          {onePane && (
+          {onePane && !ownBack && (
             <div className="flex-none border-b border-edge px-2 py-1.5">
-              <button type="button" onClick={closeMessage} className="inline-flex h-8 items-center gap-1.5 rounded-lg pr-3 pl-2 text-ink2 hover:bg-hover">
+              <button type="button" onClick={closeMessage} className="inline-flex h-8 touch:h-11 items-center gap-1.5 rounded-lg pr-3 pl-2 text-ink2 hover:bg-hover">
                 <IconArrowLeft size={18} stroke={1.6} />
                 Back
               </button>
@@ -336,6 +373,13 @@ export function App() {
             <ReadingPane />
           </ErrorBoundary>
         </div>
+        {/* The folder drawer has "New mail" too, but on a phone that is two taps away. */}
+        {phone && !reading && !picked && !foldersOpen && hasAccounts && (
+          <button type="button" onClick={() => compose()} className="absolute right-4 bottom-5 z-[5] inline-flex h-14 items-center gap-2 rounded-2xl bg-soft px-5 text-base text-on-soft shadow-lg">
+            <IconPencil size={20} stroke={1.6} />
+            New mail
+          </button>
+        )}
       </main>
       {welcome && <Onboarding />}
       {!welcome && !dialog && <WhatsNewDialog />}

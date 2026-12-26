@@ -22,6 +22,8 @@ import { backend } from "../backend";
 import { PRIVACY_PAGE, REPOSITORY } from "../lib/links";
 import { TEXT_SIZES } from "../lib/font";
 import { useStore } from "../store";
+import { useBack } from "../lib/back";
+import { DEVICE, SELLS_PLANS, isAndroid } from "../lib/device";
 import { preferAccountKind } from "./AddAccount";
 import { AiAddress, AiCode, AiCodeHint } from "./ai/AiSettings";
 import { PLAN_NAMES, PeriodSwitch, PlanCards, planPrice } from "./ai/plans";
@@ -34,7 +36,7 @@ const AI_STEP = 3;
 /** The filled accent button used only here: the one obvious next step on each screen. */
 function Next({ children, onClick, disabled }: { children: React.ReactNode; onClick: () => void; disabled?: boolean }) {
   return (
-    <button type="button" onClick={onClick} disabled={disabled} className="inline-flex h-11 items-center gap-2 rounded-xl bg-brand px-5 text-card hover:opacity-90 disabled:opacity-40">
+    <button type="button" onClick={onClick} disabled={disabled} className="inline-flex h-11 items-center gap-2 rounded-xl bg-brand px-5 whitespace-nowrap text-card phone:px-3.5 hover:opacity-90 disabled:opacity-40">
       {children}
     </button>
   );
@@ -184,7 +186,7 @@ export function Onboarding() {
     void setSetting("ai_consent", "yes");
     void setSetting("ai_provider", "openwren");
     // Signed in before, but the card step was left: go straight back to it.
-    if (ai.signedIn) void ai.subscribe();
+    if (ai.signedIn) SELLS_PLANS ? void ai.subscribe() : ai.checkPlan();
     else void ai.start(aiAddress, why);
   };
   /** Where the model runs: not chosen for the user, so the connected screen asks. */
@@ -211,6 +213,8 @@ export function Onboarding() {
     preferAccountKind(kind);
     setDialog("add-account");
   };
+  const back = () => (step === AI_STEP && !aiConnected && ai.phase !== "idle" ? ai.cancel() : setStep(step - 1));
+  useBack(step > 0, back);
   const finish = () => {
     void setSetting("onboarded", "yes");
     setWelcome(false);
@@ -219,7 +223,7 @@ export function Onboarding() {
 
   return (
     <div className="absolute inset-0 z-[5] flex bg-card" role="dialog" aria-modal="true" aria-label="Welcome to OpenWren">
-      <div className="flex min-w-0 flex-1 flex-col px-14 py-10">
+      <div className="flex min-w-0 flex-1 flex-col px-14 py-10 phone:px-5 phone:pt-4 phone:pb-4">
         <div className="flex items-center gap-2.5">
           <img src={logo} alt="" className="size-8" />
           <span className="text-lg text-ink">OpenWren</span>
@@ -233,10 +237,10 @@ export function Onboarding() {
           <div className={`my-auto ${aiOffer ? "max-w-[680px] lg:max-w-[1080px]" : "max-w-[460px]"}`}>
             {step === 0 && (
               <>
-                <h1 className="text-[34px] leading-tight text-ink">Mail that stays yours</h1>
-                <p className="mt-3 text-[17px] text-ink2">OpenWren is an open-source mail app for Gmail and any other mail account. It keeps your mail on this computer and tells no one what you read.</p>
+                <h1 className="text-[34px] phone:text-[28px] leading-tight text-ink">Mail that stays yours</h1>
+                <p className="mt-3 text-[17px] text-ink2">OpenWren is an open-source mail app for Gmail and any other mail account. It keeps your mail on this {DEVICE} and tells no one what you read.</p>
                 <div className="mt-8 flex flex-col gap-5">
-                  <Point icon={<IconLock size={20} />} title="Private by design" text="Your mail is stored encrypted on this computer. No tracking, no ads." />
+                  <Point icon={<IconLock size={20} />} title="Private by design" text={`Your mail is stored encrypted on this ${DEVICE}. No tracking, no ads.`} />
                   <Point icon={<IconShieldCheck size={20} />} title="Watches your back" text="Trackers are removed and suspicious messages are flagged before you click." />
                   <Point icon={<IconMail size={20} />} title="All your mail in one place" text="Several accounts, one inbox, and search that reaches back years." />
                   <div className="flex gap-3.5">
@@ -313,7 +317,7 @@ export function Onboarding() {
                     value={(settings.theme ?? "system") as "system" | "light" | "dark"}
                     onChange={(v) => void setSetting("theme", v)}
                     options={[
-                      ["system", "Match my computer"],
+                      ["system", `Match my ${DEVICE}`],
                       ["light", "Light"],
                       ["dark", "Dark"],
                     ]}
@@ -397,7 +401,7 @@ export function Onboarding() {
                 <h1 className="text-[30px] leading-tight text-ink">OpenWren AI is on</h1>
                 <p className="mt-3 text-ink2">
                   Signed in as <span className="selectable text-ink">{settings.ai_account}</span>.{" "}
-                  {trialEnd ? `Free until ${trialEnd}${ai.account?.plan && ai.account.period ? `, then ${planPrice(ai.account.plan, ai.account.period)}` : ""}.` : ""}
+                  {trialEnd ? `Free until ${trialEnd}${SELLS_PLANS && ai.account?.plan && ai.account.period ? `, then ${planPrice(ai.account.plan, ai.account.period)}` : ""}.` : ""}
                 </p>
                 {/* Nothing is picked for the user: where their mail text is handled, and whether they check it first, are theirs to choose. */}
                 <Question
@@ -445,7 +449,7 @@ export function Onboarding() {
                   </li>
                   <li className="flex items-center gap-3.5 rounded-xl bg-canvas px-4 py-3.5 text-ink2">
                     <span aria-hidden="true" className="size-7 flex-none rounded-full border-2 border-edge" />
-                    <span className="flex-1">Add your card on Polar's page, in your browser</span>
+                    <span className="flex-1">{SELLS_PLANS ? "Add your card on Polar's page, in your browser" : "Signed in"}</span>
                   </li>
                 </ol>
                 <p className="mt-5 text-[14px] text-ink2">
@@ -526,7 +530,7 @@ export function Onboarding() {
                   <div>
                     <h1 className="text-[30px] leading-tight text-ink">Let OpenWren do the writing</h1>
                     <p className="mt-2 text-[16px] text-ink2">An AI assistant inside your mail. It is optional: the mail app stays free without it.</p>
-                    <div className="mt-5 grid grid-cols-3 gap-2.5">
+                    <div className="mt-5 grid grid-cols-3 gap-2.5 phone:grid-cols-1">
                       {(
                         [
                           [<IconList size={20} />, "Summarise", "A long conversation becomes a few lines.", "14 messages → 3 lines"],
@@ -534,11 +538,11 @@ export function Onboarding() {
                           [<IconSparkles size={20} />, "Rewrite", "Select text and say what to change.", "“shorter and friendlier”"],
                         ] as const
                       ).map(([icon, name, text, example]) => (
-                        <div key={name} className="flex flex-col gap-2 rounded-[14px] border border-edge p-3.5">
-                          <div className="flex size-9 items-center justify-center rounded-[10px] bg-soft text-brand">{icon}</div>
+                        <div key={name} className="flex flex-col gap-2 rounded-[14px] border border-edge p-3.5 phone:gap-1">
+                          <div className="flex size-9 items-center justify-center rounded-[10px] bg-soft text-brand phone:hidden">{icon}</div>
                           <div className="font-semibold text-ink">{name}</div>
                           <div className="text-[14px] text-ink2">{text}</div>
-                          <div className="mt-auto rounded-lg bg-canvas px-2.5 py-1.5 text-[13px] text-ink">{example}</div>
+                          <div className="mt-auto rounded-lg bg-canvas px-2.5 py-1.5 text-[13px] text-ink phone:hidden">{example}</div>
                         </div>
                       ))}
                     </div>
@@ -555,24 +559,32 @@ export function Onboarding() {
                     <div className="flex flex-col gap-3 rounded-[14px] border border-line bg-sel px-4 py-4">
                       <div className="flex flex-wrap items-center gap-3">
                         {!ai.signedIn && (
-                          <label className="flex min-w-[270px] flex-1 items-center gap-3">
-                            <span className="flex-none font-semibold text-ink">Try it with</span>
+                          <label className="flex min-w-[270px] flex-1 items-center gap-3 phone:min-w-full phone:flex-wrap">
+                            <span className="flex-none font-semibold text-ink">{SELLS_PLANS ? "Try it with" : "Sign in with"}</span>
                             <AiAddress value={aiAddress} onChange={setAiAddress} />
                           </label>
                         )}
-                        <PeriodSwitch period={ai.period} onChange={ai.setPeriod} />
+                        {SELLS_PLANS && <PeriodSwitch period={ai.period} onChange={ai.setPeriod} />}
                       </div>
-                      <PlanCards plan={ai.plan} period={ai.period} onChange={ai.setPlan} className="grid-cols-2 lg:grid-cols-1" />
-                      <p className="text-[14px] text-ink">
-                        <strong className="font-semibold">Nothing to pay today.</strong> 3 days free.
-                      </p>
+                      {SELLS_PLANS ? (
+                        <>
+                          <PlanCards plan={ai.plan} period={ai.period} onChange={ai.setPlan} className="grid-cols-2 lg:grid-cols-1" />
+                          <p className="text-[14px] text-ink">
+                            <strong className="font-semibold">Nothing to pay today.</strong> 3 days free.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-[14px] text-ink2">
+                          {ai.signedIn ? `${settings.ai_account} has no running plan. Plans are not sold in this app.` : "For an OpenWren AI account you already have. Plans are not sold in this app."}
+                        </p>
+                      )}
                       {ai.result && !ai.result.ok && (
                         <p className="selectable text-[13px] text-danger" role="alert">
                           {ai.result.text}
                         </p>
                       )}
                     </div>
-                    {!ai.signedIn && (
+                    {SELLS_PLANS && !ai.signedIn && (
                       <p className="mt-3 text-[14px] text-ink2">
                         Already subscribed?{" "}
                         <button type="button" className="text-brand underline disabled:opacity-60" disabled={ai.busy || !aiAddress.includes("@")} onClick={() => startAi("sign-in")}>
@@ -619,13 +631,20 @@ export function Onboarding() {
                   {accounts.length > 0 ? "Your mail is downloading in the background. The newest messages appear first; older ones follow." : "Add an account any time from Settings, under Accounts."}
                 </p>
                 <div className="mt-7 flex flex-col gap-2.5 text-ink2">
-                  {[
-                    [`${MOD} K`, "Search all your mail"],
-                    [`${MOD} N`, "Write a new message"],
-                    ["Right-click", "Block a sender, snooze, move or view the source"],
-                  ].map(([keys, what]) => (
+                  {(isAndroid
+                    ? [
+                        ["Swipe right", "Archive a message"],
+                        ["Swipe left", "Delete a message"],
+                        ["Hold", "Select several, block a sender, snooze or move"],
+                      ]
+                    : [
+                        [`${MOD} K`, "Search all your mail"],
+                        [`${MOD} N`, "Write a new message"],
+                        ["Right-click", "Block a sender, snooze, move or view the source"],
+                      ]
+                  ).map(([keys, what]) => (
                     <div key={keys} className="flex items-center gap-3">
-                      <kbd className="min-w-[92px] rounded-lg border border-edge bg-canvas px-2.5 py-1 text-center text-[13px] text-ink">{keys}</kbd>
+                      <kbd className="min-w-[92px] phone:flex-none rounded-lg border border-edge bg-canvas px-2.5 py-1 text-center text-[13px] text-ink">{keys}</kbd>
                       {what}
                     </div>
                   ))}
@@ -635,15 +654,15 @@ export function Onboarding() {
           </div>
         </div>
 
-        <div className="flex flex-none items-center gap-4">
+        <div className="flex flex-none items-center gap-4 phone:gap-2">
           {step > 0 && (
             // From the code and the card steps, Back is the offer again, where the plan can still be changed: not the screen before it.
             <button
               type="button"
-              onClick={() => (step === AI_STEP && !aiConnected && ai.phase !== "idle" ? ai.cancel() : setStep(step - 1))}
+              onClick={back}
               className="inline-flex h-11 items-center gap-2 rounded-xl px-3 text-ink2 hover:bg-hover"
             >
-              <IconArrowLeft size={18} /> Back
+              <IconArrowLeft size={18} /> <span className="phone:sr-only">Back</span>
             </button>
           )}
           {step === 0 && (
@@ -667,7 +686,7 @@ export function Onboarding() {
                 Continue <IconArrowRight size={18} />
               </Next>
               {counted === null && (
-                <span className="whitespace-nowrap text-[13px] text-ink3" role="status">
+                <span className="whitespace-nowrap text-[13px] text-ink3 phone:min-w-0 phone:whitespace-normal" role="status">
                   Answer above to continue
                 </span>
               )}
@@ -680,7 +699,7 @@ export function Onboarding() {
                   Continue <IconArrowRight size={18} />
                 </Next>
                 {aiConnected && !(aiRegion && aiPreview) && (
-                  <span className="whitespace-nowrap text-[13px] text-ink3" role="status">
+                  <span className="whitespace-nowrap text-[13px] text-ink3 phone:min-w-0 phone:whitespace-normal" role="status">
                     Answer both to continue
                   </span>
                 )}
@@ -688,21 +707,21 @@ export function Onboarding() {
             ) : (
               <>
                 {ai.phase === "idle" ? (
-                  <Next onClick={() => startAi("trial")} disabled={ai.busy || (!ai.signedIn && !aiAddress.includes("@"))}>
-                    {ai.busy ? "One moment…" : ai.signedIn ? "Add your card" : "Try it free for 3 days"} <IconArrowRight size={18} />
+                  <Next onClick={() => startAi(SELLS_PLANS ? "trial" : "sign-in")} disabled={ai.busy || (!ai.signedIn && !aiAddress.includes("@"))}>
+                    {ai.busy ? "One moment…" : !SELLS_PLANS ? (ai.signedIn ? "Check again" : "Sign in") : ai.signedIn ? "Add your card" : "Try it free for 3 days"} <IconArrowRight size={18} />
                   </Next>
                 ) : (
                   <Next onClick={() => {}} disabled>
                     {ai.phase === "card" ? "Waiting for the card" : "Checking your address"}
                   </Next>
                 )}
-                <button type="button" onClick={leaveAi} className="h-11 rounded-xl px-3 text-ink2 hover:bg-hover">
+                <button type="button" onClick={leaveAi} className="h-11 whitespace-nowrap rounded-xl px-3 phone:px-1.5 text-ink2 hover:bg-hover">
                   Not now
                 </button>
               </>
             ))}
           {step === 4 && <Next onClick={finish}>Open my inbox</Next>}
-          <div className="ml-auto flex items-center gap-2" aria-label={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}>
+          <div className="ml-auto flex items-center gap-2 phone:hidden" aria-label={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}>
             {STEPS.map((name, i) => (
               <span key={name} className={`h-1.5 rounded-full ${i === step ? "w-6 bg-brand" : "w-1.5 bg-edge"}`} />
             ))}

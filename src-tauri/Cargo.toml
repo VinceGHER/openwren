@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
@@ -39,6 +39,8 @@ tauri-plugin-dialog = { version = "2.7.3", default-features = false, features = 
 sha2 = "0.10.9"
 base64 = "0.23.1"
 getrandom = "0.3.4"
+# Encrypts the copies of files dropped onto a message (attached.rs). Already part of rustls.
+ring = "0.17"
 reqwest = { version = "0.13.3", default-features = false, features = ["rustls-no-provider", "form", "json"] }
 # What is masked before text goes to a model (guard.rs): patterns, a check that a phone
 # number is a real one, and a fast search for the names the mailbox already knows.
@@ -46,9 +48,6 @@ regex = "1.13.1"
 phonenumber = "0.3.10"
 aho-corasick = "1.1.5"
 tauri-plugin-notification = "2.4.0"
-tauri-plugin-single-instance = "2.4.5"
-# Installs signed updates where the system has no package manager for it (AppImage, Windows, macOS).
-tauri-plugin-updater = "2"
 
 # Start at login. Linux writes its own autostart entry (src/autostart.rs).
 # Told about sleep and network changes (network.rs). Already part of the Linux build through GTK.
@@ -60,8 +59,20 @@ gio = "0.18"
 gtk = "0.18"
 zbus = "5"
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tauri-plugin-autostart = "2"
+
+# A phone has no tray, starts an app only once, and gets updates from its store.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2.4.5"
+# Installs signed updates where the system has no package manager for it (AppImage, Windows, macOS).
+tauri-plugin-updater = "2"
+
+# Passwords and the database key on Android, which keyring has no store for (src/android_keys.rs).
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"
+keyring-core = "1"
 
 [dev-dependencies]
 # Paused clocks for the tests of connection time limits.

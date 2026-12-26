@@ -5,6 +5,7 @@ import { Button, Chip, IconButton, Menu, fieldBox, fieldCaption } from "../../co
 import { neverSendEntry, neverSendList, tookText, trialDaysLeft, usagePercent } from "../../lib/ai";
 import { shortTime } from "../../lib/dates";
 import { useStore } from "../../store";
+import { DEVICE, SELLS_PLANS, isAndroid } from "../../lib/device";
 import { PLAN_NAMES, PeriodSwitch, PlanCards, planPrice } from "./plans";
 import { useOpenWrenAi, type OpenWrenAiFlow } from "./useOpenWrenAi";
 import type { AiRequests, AiStatus, Contact, ContactNotes, NeverSend } from "../../types";
@@ -40,7 +41,7 @@ export function Switch<T extends string>({ label, value, options, onChange, smal
           role="radio"
           aria-checked={value === option}
           onClick={() => onChange(option)}
-          className={`rounded-lg border ${small ? "h-8 px-3.5 text-[14px]" : "h-[38px]"} ${value === option ? "border-edge bg-card font-semibold text-ink" : "border-transparent text-ink2 hover:text-ink"}`}
+          className={`rounded-lg border ${small ? "h-8 px-3.5 text-[14px]" : "h-[38px] phone:h-auto phone:min-h-11 phone:px-2 phone:text-[14px] phone:leading-tight"} ${value === option ? "border-edge bg-card font-semibold text-ink" : "border-transparent text-ink2 hover:text-ink"}`}
         >
           {name}
         </button>
@@ -127,7 +128,7 @@ const quietButton = "inline-flex h-11 flex-none items-center gap-2 rounded-xl bo
 export function AiAddress({ value, onChange }: { value: string; onChange: (address: string) => void }) {
   const accounts = useStore((s) => s.accounts);
   const [typing, setTyping] = useState(accounts.length === 0);
-  const box = "h-11 min-w-0 flex-1 rounded-xl border border-edge bg-card px-2.5 text-ink outline-none focus:border-line";
+  const box = "h-11 min-w-0 flex-1 phone:flex-none phone:w-full rounded-xl border border-edge bg-card px-2.5 text-ink outline-none focus:border-line";
   if (typing) {
     return (
       <input
@@ -283,7 +284,7 @@ export function OpenWrenAi() {
             ["Sold by", "Polar, which handles the card and the tax. OpenWren never sees your card."],
           ].map(([name, text]) => (
             <li key={name} className="flex gap-2.5 rounded-[10px] bg-card px-3 py-2.5">
-              <span className="w-[120px] flex-none font-semibold">{name}</span>
+              <span className="w-[120px] flex-none font-semibold phone:w-[84px]">{name}</span>
               <span className="text-ink2">{text}</span>
             </li>
           ))}
@@ -304,6 +305,28 @@ export function OpenWrenAi() {
 
   if (!ai.signedIn) {
     const usable = address.includes("@");
+    if (!SELLS_PLANS) {
+      return (
+        <section className={panel} aria-label="OpenWren AI">
+          <h3 className="text-xl font-semibold">Sign in to OpenWren AI</h3>
+          <p className="mt-2 text-ink2">Use the address of your OpenWren AI account. A code is mailed to it, so there is no password.</p>
+          <form
+            className="mt-4 flex flex-wrap items-center gap-2.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void ai.start(address, "sign-in");
+            }}
+          >
+            <AiAddress value={address} onChange={setAddress} />
+            <button type="submit" className={mainButton} disabled={busy || !usable}>
+              {busy ? "Sending the code…" : "Sign in"}
+            </button>
+          </form>
+          <p className="mt-3 text-[13px] text-ink2">Plans are not sold in this app.</p>
+          <Outcome result={ai.result} />
+        </section>
+      );
+    }
     return (
       <section className={panel} aria-label="OpenWren AI">
         <span className="rounded-full bg-card px-2.5 py-0.5 text-xs font-medium text-brand">3 days free</span>
@@ -336,8 +359,8 @@ export function OpenWrenAi() {
   const region = settings.ai_region === "us" || settings.ai_region === "eu" ? settings.ai_region : "";
   const daysLeft = trialDaysLeft(account?.trialEnds, new Date());
   const state = !account ? null : !account.paid ? "off" : daysLeft > 0 ? "trial" : "paid";
-  /** What the running subscription costs, such as "$199 a year". Empty when the service did not say which plan it is. */
-  const bought = account?.plan && account.period ? planPrice(account.plan, account.period) : "";
+  /** What the running subscription costs, such as "$199 a year". Empty when the service did not say which plan it is, and where plans are not sold. */
+  const bought = SELLS_PLANS && account?.plan && account.period ? planPrice(account.plan, account.period) : "";
   const plus = account?.paid && account.plan === "plus";
   const row = "flex items-center gap-3.5 border-b border-edge px-4 py-3.5 last:border-b-0";
   return (
@@ -355,7 +378,7 @@ export function OpenWrenAi() {
           </div>
         </div>
         {state && (
-          <span className={`flex flex-none items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium ${state === "off" ? "bg-warn text-on-warn" : "bg-soft text-on-soft"}`}>
+          <span className={`flex flex-none items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium phone:hidden ${state === "off" ? "bg-warn text-on-warn" : "bg-soft text-on-soft"}`}>
             <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-current" />
             {state === "trial" ? `Trial, ${daysLeft} ${daysLeft === 1 ? "day" : "days"} left` : state === "paid" ? (plus ? "Plus" : "Subscribed") : "Off"}
           </span>
@@ -391,10 +414,10 @@ export function OpenWrenAi() {
           <div className="text-[13px] text-ink2">Your subscription keeps running.</div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button disabled={busy} onClick={() => void ai.signOut()}>
-              This computer
+              This {DEVICE}
             </Button>
             <Button disabled={busy} onClick={() => void ai.signOutEverywhere()}>
-              All my computers
+              {isAndroid ? "All my devices" : "All my computers"}
             </Button>
             <Button onClick={() => setAsking(null)}>Cancel</Button>
             <Outcome result={ai.result} />
@@ -414,7 +437,16 @@ export function OpenWrenAi() {
           </div>
         </div>
       )}
-      {state === "off" && (
+      {state === "off" && !SELLS_PLANS && (
+        <div className="border-b border-edge px-4 py-4">
+          <div>This account has no running plan</div>
+          <p className="mt-1 text-[13px] text-ink2">Plans are not sold in this app. Once this account has one, summaries, drafts and answers work here too.</p>
+          <Button className="mt-3" disabled={busy} onClick={ai.checkPlan}>
+            Check again
+          </Button>
+        </div>
+      )}
+      {state === "off" && SELLS_PLANS && (
         <div className="border-b border-edge px-5 py-6">
           <h3 className="text-xl font-semibold">Summaries, drafts and answers are paused</h3>
           <p className="mt-2 text-ink2">Nothing is charged. Your mail and everything else in OpenWren work as before.</p>
@@ -453,7 +485,7 @@ export function OpenWrenAi() {
           <Usage label="Last 7 days" used={account.usedThisWeek} limit={account.weeklyLimit} of="weekly" />
         </div>
       )}
-      {state && state !== "off" && (
+      {SELLS_PLANS && state && state !== "off" && (
         <div className={row}>
           <div className="min-w-0 flex-1">
             <div>Billing</div>
@@ -536,8 +568,8 @@ function Model() {
         ) : (
           <div className="mt-2 rounded-[14px] border border-edge p-4">
             <p className="mb-3 text-[13px] text-ink2">Any server that speaks the OpenAI API, including one you run yourself. The key is kept in the system keyring.</p>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="col-span-2">
+            <div className="grid grid-cols-2 gap-3 phone:grid-cols-1">
+              <label className="col-span-2 phone:col-span-1">
                 <span className={fieldCaption}>Server</span>
                 <input className={fieldBox} value={settings.ai_server ?? ""} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} onChange={(e) => void setSetting("ai_server", e.target.value)} />
               </label>
@@ -583,13 +615,13 @@ function Model() {
 
       <div className={heading}>What it may do</div>
       <OnOff label="Summaries" on={settings.ai_summaries !== "off"} onChange={(on) => void setSetting("ai_summaries", on ? "on" : "off")} />
-      <p className={note}>One or two sentences above a conversation, when you click "Summarise".</p>
+      <p className={note}>One or two sentences above a conversation, when you {isAndroid ? "tap" : "click"} "Summarise".</p>
       <OnOff label="Write and rewrite" on={settings.ai_write !== "off"} onChange={(on) => void setSetting("ai_write", on ? "on" : "off")} />
       <p className={note}>A draft from a short note with "Write for me", and a change to text you select while writing. You always press Send yourself.</p>
       <OnOff label="Ask your mailbox" on={settings.ai_ask !== "off"} onChange={(on) => void setSetting("ai_ask", on ? "on" : "off")} />
       <OnOff label="Show how long each answer took" on={settings.ai_timing === "on"} onChange={(on) => void setSetting("ai_timing", on ? "on" : "off")} />
       <p className={note}>For comparing models. The time is shown when an answer arrives and in the list of requests under "What may be sent".</p>
-      <p className={note}>Three words or more in the search box are read as a question, asked when you press Enter. First the question alone goes to the model, which says what to search for. The search runs on this computer; only the few messages it finds go to the model for the answer.</p>
+      <p className={note}>Three words or more in the search box are read as a question, asked when you {isAndroid ? 'tap "Ask"' : "press Enter"}. First the question alone goes to the model, which says what to search for. The search runs on this {DEVICE}; only the few messages it finds go to the model for the answer.</p>
     </>
   );
 }
@@ -665,9 +697,9 @@ function Rules() {
           })}
         </div>
       )}
-      <div className="mb-1 flex items-center gap-2">
+      <div className="mb-1 flex items-center gap-2 phone:flex-wrap">
         <input
-          className={`${fieldBox} min-w-0 flex-1`}
+          className={`${fieldBox} min-w-0 flex-1 phone:min-w-[60%]`}
           value={typed}
           placeholder="An address or a domain"
           aria-label="An address or a domain never to send"
@@ -710,14 +742,14 @@ function Rules() {
       )}
 
       <div className={`${heading} mt-5`}>Always left out or masked</div>
-      <ul className="mb-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px] text-ink2">
+      <ul className="mb-2 grid grid-cols-2 phone:grid-cols-1 gap-x-4 gap-y-1 text-[13px] text-ink2">
         {["Sign-in codes and password resets", "Mail that carries a warning", "Encrypted mail", "Attached files", "Quoted earlier messages and signatures", "Headers other than sender, date and subject", "The part of a link after its question mark"].map((item) => (
           <li key={item} className="flex gap-1.5">
             <IconCheck size={15} className="mt-0.5 flex-none text-brand" />
             {item}
           </li>
         ))}
-        <li className="col-span-2 flex gap-1.5">
+        <li className="col-span-2 flex gap-1.5 phone:col-span-1">
           <IconCheck size={15} className="mt-0.5 flex-none text-brand" />
           Names, email addresses, phone numbers, bank and card numbers: masked as placeholders such as [NAME_1]
         </li>
@@ -725,7 +757,7 @@ function Rules() {
 
       <div className="mb-1 flex items-baseline gap-2">
         <span className="font-semibold">Requests</span>
-        <span className="text-[13px] text-ink2">{requests ? `Last 30 days: ${requests.sent} sent, ${requests.held} held back. This list stays on this computer.` : ""}</span>
+        <span className="text-[13px] text-ink2">{requests ? `Last 30 days: ${requests.sent} sent, ${requests.held} held back. This list stays on this ${DEVICE}.` : ""}</span>
       </div>
       {!requests || requests.list.length === 0 ? (
         <p className="text-[13px] text-ink3">Nothing has been sent to a model yet.</p>
@@ -736,8 +768,8 @@ function Rules() {
               <th className="w-[92px] border-b border-edge py-1.5 pr-2 font-normal">When</th>
               <th className="w-[84px] border-b border-edge py-1.5 pr-2 font-normal">For</th>
               <th className="border-b border-edge py-1.5 pr-2 font-normal">About</th>
-              <th className="w-[120px] border-b border-edge py-1.5 pr-2 font-normal">Sent to</th>
-              {timing && <th className="w-[64px] border-b border-edge py-1.5 pr-2 text-right font-normal">Took</th>}
+              <th className="w-[120px] phone:hidden border-b border-edge py-1.5 pr-2 font-normal">Sent to</th>
+              {timing && <th className="w-[64px] phone:hidden border-b border-edge py-1.5 pr-2 text-right font-normal">Took</th>}
               <th className="w-[40px] border-b border-edge py-1.5 font-normal">
                 <span className="sr-only">Open</span>
               </th>
@@ -752,10 +784,10 @@ function Rules() {
                   <div className="truncate">{r.subject || "(no subject)"}</div>
                   {r.result === "held" && <div className="text-ink2">Held back. {r.reason}</div>}
                 </td>
-                <td className="truncate border-b border-edge py-1.5 pr-2 text-ink2" title={r.model || undefined}>
+                <td className="truncate phone:hidden border-b border-edge py-1.5 pr-2 text-ink2" title={r.model || undefined}>
                   {r.result === "held" ? "Nowhere" : timing && r.model ? r.model : r.host}
                 </td>
-                {timing && <td className="border-b border-edge py-1.5 pr-2 text-right whitespace-nowrap text-ink2">{r.tookMs != null ? tookText(r.tookMs) : ""}</td>}
+                {timing && <td className="phone:hidden border-b border-edge py-1.5 pr-2 text-right whitespace-nowrap text-ink2">{r.tookMs != null ? tookText(r.tookMs) : ""}</td>}
                 <td className="border-b border-edge py-1.5 text-right">
                   {r.result === "sent" && (
                     <button type="button" className="text-brand hover:underline" aria-label={`See what was sent for ${r.subject}`} onClick={() => void showSent(r.id)}>
@@ -844,9 +876,9 @@ function Memory() {
 
   return (
     <>
-      <p className="mb-3 text-[13px] text-ink2">What the AI remembers to write better drafts: how you like to write, and who people are to you. It adds a note when your instruction for a draft tells it something lasting. Memory stays on this computer, encrypted.</p>
-      <div className="mb-4 flex items-center gap-2 text-[14px]" role="radiogroup" aria-label="Let the AI add to its memory">
-        <span className="mr-1">Let the AI add to its memory</span>
+      <p className="mb-3 text-[13px] text-ink2">What the AI remembers to write better drafts: how you like to write, and who people are to you. It adds a note when your instruction for a draft tells it something lasting. Memory stays on this {DEVICE}, encrypted.</p>
+      <div className="mb-4 flex items-center gap-2 text-[14px] phone:flex-wrap" role="radiogroup" aria-label="Let the AI add to its memory">
+        <span className="mr-1 phone:w-full">Let the AI add to its memory</span>
         <Chip on={settings.ai_memory !== "off"} onClick={() => void setSetting("ai_memory", "on")}>
           On
         </Chip>
@@ -860,8 +892,8 @@ function Memory() {
           </Button>
         )}
       </div>
-      <div className="flex min-h-[300px] gap-4 text-[14px]">
-        <div className="w-[150px] flex-none">
+      <div className="flex min-h-[300px] gap-4 text-[14px] phone:flex-col">
+        <div className="w-[150px] flex-none phone:w-full">
           <input className={`${fieldBox} mb-2 text-[14px]`} value={typed} placeholder="Find a person" aria-label="Find a person" autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} />
           {typed.trim() ? (
             <>
@@ -896,7 +928,7 @@ function Memory() {
             </>
           )}
         </div>
-        <div className="min-w-0 flex-1 border-l border-edge pl-4">
+        <div className="min-w-0 flex-1 border-l border-edge pl-4 phone:border-t phone:border-l-0 phone:pt-3 phone:pl-0">
           {!open ? (
             <p className="text-[13px] text-ink3">Choose who to see the memory of.</p>
           ) : (
@@ -972,7 +1004,7 @@ export function AiSwitch() {
       role="switch"
       aria-checked={on}
       aria-label="AI features"
-      title={on ? "The AI features are on. Click to switch them off." : "The AI features are off. Click to switch them on."}
+      title={on ? `The AI features are on. ${isAndroid ? "Tap" : "Click"} to switch them off.` : `The AI features are off. ${isAndroid ? "Tap" : "Click"} to switch them on.`}
       onClick={() => void setSetting("ai_consent", on ? "no" : "yes")}
       className={`ml-3 flex h-[22px] w-[38px] flex-none items-center rounded-full p-0.5 ${on ? "justify-end bg-brand" : "justify-start bg-ink3"}`}
     >

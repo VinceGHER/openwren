@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The only folders whose files can be shown in another app, one file at a time (PhonePlugin.openFile). -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+  <cache-path name="opened" path="opened-attachments/" />
+  <files-path name="attached" path="attached/" />
+</paths>

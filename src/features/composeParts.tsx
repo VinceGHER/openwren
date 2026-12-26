@@ -1,7 +1,8 @@
 import { IconPaperclip, IconSignature, IconX } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { backend } from "../backend";
+import { backend, errorText } from "../backend";
 import { IconButton } from "../components/ui";
+import { isAndroid } from "../lib/device";
 import { useStore } from "../store";
 import type { Draft, SavedSignature } from "../types";
 
@@ -119,9 +120,92 @@ export function SignatureSelect({ signatures, value, onChange, compact }: { sign
 /** "Attach" in the editor's toolbar. In the narrow reply box it is the paperclip alone, so the toolbar stays on one line. */
 export function AttachButton({ onClick, compact }: { onClick: () => void; compact?: boolean }) {
   return (
-    <button type="button" onClick={onClick} title="Attach a file" aria-label="Attach a file" className="flex flex-none items-center gap-1 rounded-md px-1.5 py-1 text-[13px] text-ink2 hover:bg-hover">
+    <button type="button" onClick={onClick} title="Attach a file" aria-label="Attach a file" className="flex flex-none items-center gap-1 rounded-md px-1.5 py-1 touch:px-2.5 touch:py-2.5 text-[13px] text-ink2 hover:bg-hover">
       <IconPaperclip size={16} /> {!compact && "Attach"}
     </button>
+  );
+}
+
+/** Larger files are read from disk with "Attach" instead of passing through the page. Few mail servers take them anyway. */
+const DROP_LIMIT = 50 * 1024 * 1024;
+
+/** The content of a file in base64. A folder cannot be read and fails. */
+function base64(file: File): Promise<string> {
+  return new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done((reader.result as string).replace(/^[^,]*,?/, ""));
+    reader.onerror = () => fail(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Dropping files onto a message being written attaches them. Spread `target` on the element
+ * that takes them; `over` is true while files are held above it, and `adding` while they are read.
+ */
+export function useFileDrop(onFiles: (paths: string[]) => void, onError: (text: string) => void) {
+  // The pointer enters an inner element before it leaves the last one: count, to know when it is really gone.
+  const inside = useRef(0);
+  const [over, setOver] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const count = (n: number) => {
+    inside.current = Math.max(0, n);
+    setOver(inside.current > 0);
+  };
+  const hasFiles = (e: React.DragEvent) => !isAndroid && e.dataTransfer.types.includes("Files");
+
+  async function add(files: File[]) {
+    setAdding(true);
+    const paths: string[] = [];
+    const failed: string[] = [];
+    for (const file of files) {
+      if (file.size > DROP_LIMIT) {
+        failed.push(`${file.name} is larger than 50 MB. Use the Attach button for it.`);
+        continue;
+      }
+      const data = await base64(file).catch(() => null);
+      if (data === null) {
+        failed.push(`${file.name} could not be read. A folder cannot be attached.`);
+        continue;
+      }
+      await backend.keepDroppedFile(file.name, data).then(
+        (path) => paths.push(path),
+        (e) => failed.push(errorText(e)),
+      );
+    }
+    setAdding(false);
+    if (paths.length > 0) onFiles(paths);
+    if (failed.length > 0) onError(failed.join(" "));
+  }
+
+  // Capture: before the text editor, which would take the files for text to put in.
+  const target = {
+    onDragEnterCapture: (e: React.DragEvent) => void (hasFiles(e) && count(inside.current + 1)),
+    onDragLeaveCapture: (e: React.DragEvent) => void (hasFiles(e) && count(inside.current - 1)),
+    onDragOverCapture: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+    },
+    onDropCapture: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      count(0);
+      const files = [...e.dataTransfer.files];
+      if (files.length > 0 && !adding) void add(files);
+    },
+  };
+  return { over, adding, target };
+}
+
+/** Covers a message being written while files are held above it. */
+export function DropHint() {
+  return (
+    <div className="pointer-events-none absolute inset-1 z-20 flex items-center justify-center gap-2 rounded-[12px] border-2 border-dashed border-line bg-soft/90 text-on-soft" aria-hidden="true">
+      <IconPaperclip size={20} /> Drop to attach
+    </div>
   );
 }
 

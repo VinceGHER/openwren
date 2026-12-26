@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- OpenWren runs on Android, as a first test version: one pane at a time, the phone's Back button, swipes, hold for menus, attachments through Android's own file picker, and the mail database key in Android's key store. Updates come from the store, and AI plans are not sold in the app.
+- Pull the message list down to check for new mail, with a finger or by scrolling past its top on a computer.
+- Drop files onto a new message or a reply to attach them (computers only, up to 50 MB per file). OpenWren keeps an encrypted copy until the message is sent or the file is taken out.
 - OpenWren can be the default mail app: a mailto: link clicked in a browser or another program opens a new message with its recipients, subject and text filled in. A message you were writing is kept in Drafts. Windows lists OpenWren under Settings, Default apps (#82).
 - Settings, Mail has "Mark as read": when a message is opened, after it has been open for 3 seconds, or only when you mark it. With the last two, stepping through the list with the arrow keys leaves the messages you pass unread. It stays "When opened" unless you change it (#47).
 - Settings, Mail can show all your own folders and labels in the folder list at all times, instead of under "More". They stay under "More" unless you change it (#80).
