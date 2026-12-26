@@ -464,7 +464,7 @@ describe("signing in with a code", () => {
     await codeFor("ada@example.org");
     const rows = db.prepare("SELECT * FROM codes").all() as Record<string, unknown>[];
     expect(rows).toHaveLength(1);
-    expect(JSON.stringify(rows)).not.toContain("ada");
+    expect(JSON.stringify(rows)).not.toContain("ada@"); // with the @: a hash can hold the letters "ada"
     expect(rows[0].who).toMatch(/^[0-9a-f]{64}$/);
   });
 
