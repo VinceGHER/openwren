@@ -212,7 +212,7 @@ export function Composer({ className }: { className: string }) {
 
   // ----- saving as a draft, automatically -----
   const snapshot = (): Draft => ({ ...draft, accountId, to, cc, bcc, subject, html: html.current, attachments: files, signatureId: chosenId, forwarded: draft.forwarded ? { ...draft.forwarded, items: forwarded } : undefined });
-  const { draftId, saved, touch, finish, resume, current } = useDraftSaving(draft.id, snapshot);
+  const { draftId, saved, touch, finish, resume, current, addLate } = useDraftSaving(draft.id, snapshot, addFiles);
   const edited =
     <T,>(set: (value: T) => void) =>
     (value: T) => {
@@ -262,7 +262,7 @@ export function Composer({ className }: { className: string }) {
     setFiles((f) => [...f, ...paths.filter((p) => !f.includes(p))]);
     touch();
   }
-  const drop = useFileDrop(addFiles, setError);
+  const drop = useFileDrop(addFiles, setError, addLate);
 
   return (
     <section

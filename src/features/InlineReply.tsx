@@ -114,14 +114,17 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
 
   const { signatures, signatureId, setSignatureId, chosenId, signature } = useSignature(start.accountId, true, start.signatureId);
   const snapshot = (): Draft => ({ ...start, ...recipients, html: html.current, attachments: files, signatureId: chosenId });
-  const { draftId, saved, touch, flush, finish, resume, current, stored } = useDraftSaving(start.id, snapshot);
+  const { draftId, saved, touch, flush, finish, resume, current, stored, addLate } = useDraftSaving(start.id, snapshot, addFiles);
+
+  // Files dropped here that are still being copied belong to what was written.
+  const dropped = useRef(() => Promise.resolve());
 
   // Leaving the message saves what was written; a box opened again before that is stored waits for it.
   useEffect(
     () => () => {
       flush();
       const key = replyKey(m);
-      const save = stored();
+      const save = Promise.all([stored(), dropped.current()]).then(() => {});
       leaving.set(key, save);
       void save.then(() => leaving.get(key) === save && leaving.delete(key));
     },
@@ -180,6 +183,7 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
 
   /** Carry on in the full composer, for Cc, Bcc or sending later. */
   async function expand() {
+    if (drop.adding) return setError("A file is still being attached. Open the full editor once it is listed.");
     await finish({ save: true });
     compose(current());
   }
@@ -198,7 +202,8 @@ function ReplyBox({ m, warned, since, onDone }: { m: MessageDetail; warned: bool
     // Dropped on the one line of a closed box: open it, to show them.
     setOpen((o) => (o === "closed" ? "asked" : o));
   }
-  const drop = useFileDrop(addFiles, showToast);
+  const drop = useFileDrop(addFiles, showToast, addLate);
+  dropped.current = drop.settled;
 
   // A reply saved from the full composer may have copies; they go along, so they are shown.
   const to = [recipients.to, recipients.cc && `cc ${recipients.cc}`, start.bcc && `bcc ${start.bcc}`].filter(Boolean).join(", ");
