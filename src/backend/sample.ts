@@ -356,7 +356,10 @@ export const sampleBackend: Backend = {
   syncNow: async () => {
     for (const a of accounts) report({ accountId: a.id, phase: "folders", done: 0, total: 0, message: "" });
     await new Promise((done) => setTimeout(done, 1500));
-    for (const a of accounts) report(syncFails() && a.id === 2 ? signInFailed() : { accountId: a.id, phase: "idle", done: 0, total: 0, message: "" });
+    for (const a of accounts) {
+      if (syncFails() && a.id === 2) report(signInFailed());
+      else for (const phase of ["checked", "idle"] as const) report({ accountId: a.id, phase, done: 0, total: 0, message: "" });
+    }
   },
 
   listFolders: async () => folders.map((f) => ({ ...f, unread: messages.filter((m) => m.folderId === f.id && m.unread).length })),

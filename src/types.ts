@@ -227,7 +227,8 @@ export type MoveTarget = { folderId: number } | { role: "archive" | "trash" | "j
 
 export interface Progress {
   accountId: number;
-  phase: "folders" | "headers" | "bodies" | "idle" | "error";
+  /** "checked": every folder has been looked at for new mail. "bodies" comes after it, but also before, for the newest mail. */
+  phase: "folders" | "headers" | "checked" | "bodies" | "idle" | "error";
   done: number;
   total: number;
   message: string;

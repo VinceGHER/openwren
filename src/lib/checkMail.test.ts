@@ -27,13 +27,26 @@ describe("checking for new mail", () => {
     const check = start();
     tell(1, "folders");
     tell(2, "folders");
-    tell(1, "idle");
+    tell(1, "checked");
     await pass();
     expect(check.result).toBe("running");
     tell(2, "headers");
-    tell(2, "bodies");
+    tell(2, "checked");
     await pass();
     expect(check.result).toBeNull();
+  });
+
+  it("goes on while the newest text is downloaded before the other folders, and tells of their failure", async () => {
+    const check = start();
+    tell(1, "folders");
+    tell(1, "checked");
+    tell(2, "folders");
+    tell(2, "bodies");
+    await pass();
+    expect(check.result).toBe("running");
+    tell(2, "error", "Connection lost");
+    await pass();
+    expect(check.result).toBe("Connection lost");
   });
 
   it("waits for the look after text that was still being downloaded", async () => {
@@ -41,19 +54,21 @@ describe("checking for new mail", () => {
     tell(2, "idle");
     const check = start();
     tell(2, "folders");
-    tell(2, "idle");
+    tell(2, "checked");
     tell(1, "bodies");
+    tell(1, "checked");
     await pass();
     expect(check.result).toBe("running");
     tell(1, "folders");
-    tell(1, "bodies");
+    tell(1, "checked");
     await pass();
     expect(check.result).toBeNull();
   });
 
   it("ends with the reason when an account fails", async () => {
     const check = start();
-    tell(1, "idle");
+    tell(1, "folders");
+    tell(1, "checked");
     tell(2, "error", "No connection");
     await pass();
     expect(check.result).toBe("No connection");
@@ -75,8 +90,8 @@ describe("checking for new mail", () => {
     tell(1, "folders");
     tell(2, "headers");
     const check = start();
-    tell(1, "idle");
-    tell(2, "idle");
+    tell(1, "checked");
+    tell(2, "checked");
     await pass();
     expect(check.result).toBeNull();
     expect(syncNow).not.toHaveBeenCalled();

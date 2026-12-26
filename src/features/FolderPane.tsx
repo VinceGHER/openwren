@@ -140,6 +140,8 @@ export function statusText(p: Progress | undefined): string {
       return "Checking folders…";
     case "headers":
       return `Syncing ${p.message}: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`;
+    case "checked":
+      return "Checking senders…";
     case "bodies":
       return `Downloading mail text: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`;
     case "idle":

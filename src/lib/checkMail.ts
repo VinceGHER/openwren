@@ -36,8 +36,8 @@ export async function checkMail(): Promise<string | null> {
         const p = progress[id];
         if (p === before[id]) continue;
         if (looking(p)) started.add(id);
-        // Message text is downloaded after looking, or still from before it.
-        else if (p.phase !== "bodies" || started.has(id)) {
+        // What is left of an earlier check does not count. Text is also downloaded halfway, after the inbox.
+        else if (p.phase === "error" || (p.phase === "checked" && started.has(id))) {
           waiting.delete(id);
           if (p.phase === "error") failed = p.message;
         }

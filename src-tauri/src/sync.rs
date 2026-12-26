@@ -62,6 +62,8 @@ pub async fn sync_headers(db: &Db, session: &mut Session, account_id: i64, notif
             sync_bodies(db, session, account_id, NEWEST_FIRST, 0, notifier).await?;
         }
     }
+    // Every folder has been looked at. "bodies" does not say so: it is also reported right after the inbox.
+    report(notifier, account_id, "checked", 0, 0, "");
     Ok(())
 }
 
