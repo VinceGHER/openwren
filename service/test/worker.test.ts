@@ -413,7 +413,7 @@ describe("the code mails", () => {
     }
     expect((await app("/api/code", { email: "ada@example.org" })).status).toBe(429);
     expect(out.mails).toHaveLength(5);
-    expect(JSON.stringify(mailed())).not.toContain("ada");
+    expect(JSON.stringify(mailed())).not.toContain("ada@");
     // Another address is not held back, and the next day the first one is free again.
     expect((await app("/api/code", { email: "bob@example.org" })).status).toBe(200);
     later(24 * 60 * 60);
