@@ -690,6 +690,12 @@ export const sampleBackend: Backend = {
   onMailLink: () => () => {},
   setBars: async () => {},
   leave: async () => {},
+  askNotifications: async () => {},
+  // Add ?blocked to the address to see what Settings says when Android blocks notifications.
+  notificationsAllowed: async () => !location.search.includes("blocked"),
+  openNotificationSettings: async () => {},
+  takeOpenedMail: async () => null,
+  onOpenedMail: () => () => {},
   onBack: () => () => {},
   // Add ?update to the address to see the notice in the preview.
   updateStatus: async () => (location.search.includes("update") ? { version: "9.9.9", notes: "Faster search and a new look for conversations.", how: "system", package: "deb" } : null),

@@ -824,9 +824,24 @@ function Rules() {
   );
 }
 
+/** Whether Android shows our notifications. Looked up again when the user comes back from Android's settings. */
+function useNotificationsAllowed(): boolean {
+  const [allowed, setAllowed] = useState(true);
+  useEffect(() => {
+    if (!isAndroid) return;
+    const look = () => void (document.visibilityState === "visible" && backend.notificationsAllowed().then(setAllowed, () => {}));
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, []);
+  return allowed;
+}
+
 function Notifications() {
   const settings = useStore((s) => s.settings);
   const setSetting = useStore((s) => s.setSetting);
+  const allowed = useNotificationsAllowed();
+  const on = settings.notifications !== "off";
   return (
     <>
       <Options
@@ -838,7 +853,30 @@ function Notifications() {
           ["off", "Off"],
         ]}
       />
-      <p className="text-[13px] text-ink2">Notifications appear only while OpenWren is running.{!isAndroid && " Whether it keeps running in the tray is set under Startup and tray."}</p>
+      {on && !allowed && (
+        <div className="mb-4">
+          <p className="mb-2 text-[13px] text-danger">Android blocks OpenWren's notifications, so none are shown.</p>
+          <Button onClick={() => void backend.openNotificationSettings()}>Allow them in Android's settings</Button>
+        </div>
+      )}
+      {isAndroid && on && (
+        <Options
+          label="Check for mail when OpenWren is closed"
+          value={settings.check_closed ?? "on"}
+          onChange={(v) => void setSetting("check_closed", v)}
+          options={[
+            ["on", "On"],
+            ["off", "Off"],
+          ]}
+        />
+      )}
+      <p className="text-[13px] text-ink2">
+        {!isAndroid
+          ? "Notifications appear only while OpenWren is running. Whether it keeps running in the tray is set under Startup and tray."
+          : settings.check_closed === "off"
+            ? "Notifications appear only while OpenWren is running."
+            : "While OpenWren is closed, it looks for new mail about every 15 minutes. Android decides when exactly, and may wait longer to save battery."}
+      </p>
     </>
   );
 }

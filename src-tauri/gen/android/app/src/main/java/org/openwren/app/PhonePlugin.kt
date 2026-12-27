@@ -5,9 +5,13 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.app.NotificationManager
+import android.os.Build
+import android.provider.Settings
 import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.MimeTypeMap
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import app.tauri.annotation.Command
@@ -63,6 +67,24 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       activity.moveTaskToBack(true)
       invoke.resolve()
     }
+  }
+
+  /** Whether Android lets notifications of new mail through: the permission, and the switch for this kind. */
+  @Command
+  fun notificationsAllowed(invoke: Invoke) {
+    val manager = NotificationManagerCompat.from(activity)
+    val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) manager.getNotificationChannel(MailCheck.CHANNEL) else null
+    val off = channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE
+    invoke.resolve(JSObject().apply { put("allowed", manager.areNotificationsEnabled() && !off) })
+  }
+
+  @Command
+  fun openNotificationSettings(invoke: Invoke) {
+    val page =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+      else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+    activity.startActivity(page)
+    invoke.resolve()
   }
 
   /** Opens one of our own private files in another app, which may read that file only. */

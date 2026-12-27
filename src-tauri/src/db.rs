@@ -290,6 +290,32 @@ pub fn delete_uids(conn: &Connection, folder_id: i64, uids: &[u32]) -> Result<()
     Ok(())
 }
 
+/// New mail that is still to be announced and has not been read meanwhile, newest first.
+pub fn to_announce(conn: &Connection, account_id: i64) -> Result<Vec<crate::sync::NewMail>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, CASE from_name WHEN '' THEN from_address ELSE from_name END, subject FROM messages
+          WHERE account_id = ?1 AND announce = 1 AND unread = 1 ORDER BY date DESC",
+    )?;
+    let found = stmt.query_map([account_id], |r| Ok(crate::sync::NewMail { id: r.get(0)?, from: r.get(1)?, subject: r.get(2)? }))?.collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+pub fn set_to_announce(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("UPDATE messages SET announce = 1 WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn announced(conn: &Connection, account_id: i64) -> Result<()> {
+    conn.execute("UPDATE messages SET announce = 0 WHERE account_id = ?1 AND announce = 1", [account_id])?;
+    Ok(())
+}
+
+/// False also for a message that is gone.
+#[cfg(any(target_os = "android", test))]
+pub fn is_unread(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS (SELECT 1 FROM messages WHERE id = ?1 AND unread = 1)", [id], |r| r.get(0))?)
+}
+
 /// Apply server flags. Returns true when something changed.
 pub fn update_flags(conn: &Connection, folder_id: i64, uid: u32, unread: bool, flagged: bool) -> Result<bool> {
     let changed = conn.execute(

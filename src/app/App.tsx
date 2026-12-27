@@ -281,6 +281,23 @@ export function App() {
     return stop;
   }, [ready, welcome, openMailLink]);
 
+  // A tapped notification, in the same way.
+  useEffect(() => {
+    if (!isAndroid || !ready || welcome) return;
+    const open = () => void useStore.getState().openNotified();
+    const stop = backend.onOpenedMail(open);
+    open();
+    return stop;
+  }, [ready, welcome]);
+
+  // Ask for notifications once there is an account that new mail can come to, and only once.
+  const askNow = useStore((s) => isAndroid && s.ready && !s.welcome && s.accounts.length > 0 && s.settings.notify_asked !== "yes" && s.settings.notifications !== "off");
+  useEffect(() => {
+    if (!askNow) return;
+    void useStore.getState().setSetting("notify_asked", "yes");
+    backend.askNotifications().catch((e) => console.error("ask_notifications failed", e));
+  }, [askNow]);
+
   const font = useStore((s) => fontChoice(s.settings.font));
   const systemFont = useStore((s) => s.systemFont);
   const textSize = useStore((s) => s.settings.text_size ?? "15");

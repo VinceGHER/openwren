@@ -3,6 +3,8 @@ pub mod ai;
 #[cfg(target_os = "android")]
 mod android_keys;
 #[cfg(target_os = "android")]
+mod android_mail;
+#[cfg(target_os = "android")]
 mod phone;
 mod attached;
 pub mod autostart;
@@ -134,6 +136,22 @@ pub struct AppState {
     /// Held while a renewed sign-in token is saved, and while an account and its token are
     /// deleted, so that a renewal cannot put back the token of an account removed meanwhile.
     credentials: tokio::sync::Mutex<()>,
+}
+
+impl AppState {
+    fn new(conn: rusqlite::Connection) -> Self {
+        AppState {
+            db: Arc::new(Mutex::new(conn)),
+            interactive: Default::default(),
+            wakers: Default::default(),
+            retries: Default::default(),
+            outbox_wake: Notify::new(),
+            tray: Default::default(),
+            update: Default::default(),
+            tokens: Default::default(),
+            credentials: Default::default(),
+        }
+    }
 }
 
 // ---------- passwords ----------
@@ -285,21 +303,32 @@ struct UiNotifier(AppHandle);
 
 impl sync::Notifier for UiNotifier {
     fn progress(&self, progress: Progress) {
+        #[cfg(target_os = "android")]
+        android_mail::progress(&progress);
         let _ = self.0.emit("sync-progress", progress);
     }
     fn changed(&self, account_id: i64) {
         let _ = self.0.emit("mail-changed", account_id);
     }
-    fn new_mail(&self, _account_id: i64, mail: &[(String, String)]) {
+    fn new_mail(&self, _account_id: i64, mail: &[sync::NewMail]) {
         let state = self.0.state::<AppState>();
         if db::get_setting(&db::lock(&state.db), "notifications").ok().flatten().as_deref() == Some("off") {
             return;
         }
-        let (title, body) = match mail {
-            [(from, subject)] => (from.clone(), subject.clone()),
-            many => (format!("{} new messages", many.len()), many.iter().take(3).map(|m| m.0.as_str()).collect::<Vec<_>>().join(", ")),
-        };
-        let _ = self.0.notification().builder().title(title).body(body).show();
+        #[cfg(target_os = "android")]
+        android_mail::show(mail);
+        #[cfg(not(target_os = "android"))]
+        {
+            let (title, body) = match mail {
+                [one] => (one.from.clone(), one.subject.clone()),
+                many => (format!("{} new messages", many.len()), many.iter().take(3).map(|m| m.from.as_str()).collect::<Vec<_>>().join(", ")),
+            };
+            let _ = self.0.notification().builder().title(title).body(body).show();
+        }
+    }
+    #[cfg(target_os = "android")]
+    fn inbox_checked(&self, _account_id: i64) {
+        android_mail::dismiss_read(&self.0.state::<AppState>().db);
     }
 }
 
@@ -366,6 +395,8 @@ fn retry_now(state: &AppState, account_id: i64) {
 }
 
 fn spawn_account(app: AppHandle, account_id: i64) {
+    #[cfg(target_os = "android")]
+    android_mail::schedule(&app.state::<AppState>().db);
     let wake = Arc::new(Notify::new());
     let retry = Arc::new(Notify::new());
     app.state::<AppState>().wakers.lock().unwrap().insert(account_id, wake.clone());
@@ -1049,6 +1080,8 @@ async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
             wake.notify_one();
         }
     }
+    #[cfg(target_os = "android")]
+    android_mail::schedule(&db);
     let _ = app.emit("mail-changed", id);
     Ok(())
 }
@@ -1419,6 +1452,10 @@ fn set_setting(app: AppHandle, state: State<'_, AppState>, key: String, value: S
     db::set_setting(&db::lock(&state.db), &key, &value)?;
     if key == "start_at_login" {
         autostart::apply(&app, value != "off");
+    }
+    #[cfg(target_os = "android")]
+    if ["notifications", "check_closed"].contains(&key.as_str()) {
+        android_mail::schedule(&state.db);
     }
     Ok(())
 }
@@ -2112,6 +2149,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             #[cfg(target_os = "android")]
+            android_mail::app_starts();
+            #[cfg(target_os = "android")]
             android_keys::use_keystore().map_err(|e| format!("OpenWren could not use Android's key store, which protects its mail database: {e}"))?;
             let dir = app.path().app_data_dir()?;
             adopt_old_data(&dir);
@@ -2137,17 +2176,7 @@ pub fn run() {
             for account in &accounts {
                 adopt_old_secret(&account.address);
             }
-            app.manage(AppState {
-                db: Arc::new(Mutex::new(conn)),
-                interactive: Default::default(),
-                wakers: Default::default(),
-                retries: Default::default(),
-                outbox_wake: Notify::new(),
-                tray: Default::default(),
-                update: Default::default(),
-                tokens: Default::default(),
-                credentials: Default::default(),
-            });
+            app.manage(AppState::new(conn));
             #[cfg(desktop)]
             match add_tray_icon(app) {
                 Ok(()) => app.state::<AppState>().tray.store(true, std::sync::atomic::Ordering::Relaxed),
@@ -2185,6 +2214,8 @@ pub fn run() {
             for account in accounts {
                 spawn_account(app.handle().clone(), account.id);
             }
+            #[cfg(target_os = "android")]
+            android_mail::app_ready(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2210,6 +2241,14 @@ pub fn run() {
             phone::set_bars,
             #[cfg(target_os = "android")]
             phone::leave,
+            #[cfg(target_os = "android")]
+            phone::ask_notifications,
+            #[cfg(target_os = "android")]
+            phone::notifications_allowed,
+            #[cfg(target_os = "android")]
+            phone::open_notification_settings,
+            #[cfg(target_os = "android")]
+            android_mail::take_opened_mail,
             app_info,
             list_accounts,
             list_folders,

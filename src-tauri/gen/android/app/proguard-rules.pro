@@ -19,3 +19,5 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Called by the engine by name (src/android_mail.rs).
+-keep class org.openwren.app.MailCheck { *; }

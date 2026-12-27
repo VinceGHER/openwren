@@ -45,6 +45,9 @@ fn unresolvable(host: &str) -> Error {
     Error(format!("{} could not be looked up. Check the incoming server in Settings, Accounts, and that this computer is online.", host.trim()))
 }
 
+/// How the error starts when the server refused the sign-in.
+pub const REFUSED: &str = "The server did not accept the";
+
 async fn open(settings: &ImapSettings, secret: &Secret) -> Result<Session> {
     settings.check_security()?;
     // An address needs no lookup; a name is looked up once here, so a typo is told apart
@@ -76,11 +79,11 @@ async fn open(settings: &ImapSettings, secret: &Secret) -> Result<Session> {
         Secret::Password(password) => client
             .login(&settings.username, password)
             .await
-            .map_err(|(e, _)| Error(format!("The server did not accept the sign-in: {e}"))),
+            .map_err(|(e, _)| Error(format!("{REFUSED} sign-in: {e}"))),
         Secret::OAuthToken(token) => client
             .authenticate("XOAUTH2", XOAuth2(crate::oauth::xoauth2(&settings.username, token)))
             .await
-            .map_err(|(e, _)| Error(format!("The server did not accept the browser sign-in: {e}"))),
+            .map_err(|(e, _)| Error(format!("{REFUSED} browser sign-in: {e}"))),
     }
 }
 

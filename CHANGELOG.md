@@ -3,6 +3,7 @@
 ## Unreleased
 
 - OpenWren runs on Android, as a first test version: one pane at a time, the phone's Back button, swipes, hold for menus, attachments through Android's own file picker, and the mail database key in Android's key store. Updates come from the store, and AI plans are not sold in the app.
+- On Android, new mail in Focused is announced with a notification, at once while OpenWren runs and about every 15 minutes when it is closed, also after the phone restarts. Tapping it opens the message, and it goes away when the message is read elsewhere. OpenWren asks for permission after the first account is added. Settings, Notifications can switch the checks while closed off, and says so when Android blocks notifications.
 - Pull the message list down to check for new mail, with a finger or by scrolling past its top on a computer.
 - Drop files onto a new message or a reply to attach them (computers only, up to 50 MB per file). OpenWren keeps an encrypted copy until the message is sent or the file is taken out.
 - OpenWren can be the default mail app: a mailto: link clicked in a browser or another program opens a new message with its recipients, subject and text filled in. A message you were writing is kept in Drafts. Windows lists OpenWren under Settings, Default apps (#82).

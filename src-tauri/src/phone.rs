@@ -51,6 +51,30 @@ pub async fn leave(app: AppHandle) -> Result<()> {
     call::<Nothing>(&app, "leave", serde_json::json!({})).await.map(|_| ())
 }
 
+#[derive(Deserialize)]
+struct Allowed {
+    allowed: bool,
+}
+
+/// Whether Android shows OpenWren's notifications of new mail.
+#[tauri::command]
+pub async fn notifications_allowed(app: AppHandle) -> Result<bool> {
+    Ok(call::<Allowed>(&app, "notificationsAllowed", serde_json::json!({})).await?.allowed)
+}
+
+/// Ask the user, on Android 13 or later. Before that they are allowed from the start.
+#[tauri::command]
+pub async fn ask_notifications(app: AppHandle) -> Result<()> {
+    use tauri_plugin_notification::NotificationExt;
+    tokio::task::spawn_blocking(move || app.notification().request_permission().map(|_| ()).map_err(|e| Error(e.to_string()))).await?
+}
+
+/// Android's own page for OpenWren's notifications.
+#[tauri::command]
+pub async fn open_notification_settings(app: AppHandle) -> Result<()> {
+    call::<Nothing>(&app, "openNotificationSettings", serde_json::json!({})).await.map(|_| ())
+}
+
 pub async fn open_file(app: &AppHandle, path: &Path) -> Result<()> {
     call::<Nothing>(app, "openFile", serde_json::json!({ "path": path })).await.map(|_| ())
 }

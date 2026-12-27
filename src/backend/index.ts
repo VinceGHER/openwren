@@ -219,6 +219,16 @@ export interface Backend {
   setBars(color: string, dark: boolean): Promise<void>;
   /** Android only: go to the home screen and keep running. */
   leave(): Promise<void>;
+  /** Android only: ask for permission to show notifications. Android asks at most twice. */
+  askNotifications(): Promise<void>;
+  /** Android only: whether Android shows OpenWren's notifications. */
+  notificationsAllowed(): Promise<boolean>;
+  /** Android only: Android's own page for them. */
+  openNotificationSettings(): Promise<void>;
+  /** Android only: the message whose notification was tapped, once; 0 for the inbox, null when there is none. */
+  takeOpenedMail(): Promise<number | null>;
+  /** One is waiting. */
+  onOpenedMail(listener: () => void): Unsubscribe;
   /** Android only: the Back gesture or button. */
   onBack(listener: () => void): Unsubscribe;
 }
@@ -329,6 +339,11 @@ const tauriBackend: Backend = {
 
   setBars: (color, dark) => invoke("set_bars", { color, dark }),
   leave: () => invoke("leave"),
+  askNotifications: () => invoke("ask_notifications"),
+  notificationsAllowed: () => invoke("notifications_allowed"),
+  openNotificationSettings: () => invoke("open_notification_settings"),
+  takeOpenedMail: () => invoke("take_opened_mail"),
+  onOpenedMail: (listener) => subscribe("opened-mail", listener),
   onBack: (listener) => {
     const registered = onBackButtonPress(listener);
     return () => void registered.then((r) => r.unregister());

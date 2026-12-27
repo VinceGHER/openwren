@@ -137,3 +137,28 @@ describe("a mailto: link from another program", () => {
     expect(store().draft).toBeNull();
   });
 });
+
+describe("a tapped notification", () => {
+  const tap = async (id: number | null) => {
+    const take = vi.spyOn(backend, "takeOpenedMail").mockResolvedValueOnce(id);
+    await store().openNotified();
+    take.mockRestore();
+  };
+
+  it("opens its message, in the inbox and over Settings", async () => {
+    const inbox = (await backend.listFolders()).find((f) => f.role === "inbox")!;
+    const [message] = await backend.listMessages(inbox.id, null, 1, 0, null);
+    useStore.setState({ dialog: "settings", folderId: 2, messageId: null });
+    await tap(message.id);
+    expect(store()).toMatchObject({ dialog: null, folderId: -1, messageId: message.id });
+    expect(store().detail?.id).toBe(message.id);
+  });
+
+  it("shows the inbox for several messages, and does nothing without one", async () => {
+    useStore.setState({ folderId: 2, messageId: 5 });
+    await tap(null);
+    expect(store()).toMatchObject({ folderId: 2, messageId: 5 });
+    await tap(0);
+    expect(store()).toMatchObject({ folderId: -1, messageId: null });
+  });
+});
