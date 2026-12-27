@@ -291,6 +291,16 @@ pub fn delete_uids(conn: &Connection, folder_id: i64, uids: &[u32]) -> Result<()
 }
 
 /// Apply server flags. Returns true when something changed.
+/// The read and flagged state of every message in a folder, by UID.
+pub fn folder_flags(conn: &Connection, folder_id: i64) -> Result<std::collections::HashMap<u32, (bool, bool)>> {
+    let mut stmt = conn.prepare(
+        "SELECT mf.uid, m.unread, m.flagged FROM message_folders mf JOIN messages m ON m.id = mf.message_id
+          WHERE mf.folder_id = ?1 AND mf.uid IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([folder_id], |r| Ok((r.get::<_, u32>(0)?, (r.get::<_, bool>(1)?, r.get::<_, bool>(2)?))))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn update_flags(conn: &Connection, folder_id: i64, uid: u32, unread: bool, flagged: bool) -> Result<bool> {
     let changed = conn.execute(
         "UPDATE messages SET unread = ?3, flagged = ?4
@@ -1155,6 +1165,25 @@ mod tests {
         assert_eq!(ai_summary(&conn, 7).unwrap(), Some(("Second.".to_string(), 2)));
         conn.execute("DELETE FROM accounts WHERE id = 1", []).unwrap();
         assert_eq!(ai_summary(&conn, 7).unwrap(), None);
+    }
+
+    #[test]
+    fn folder_flags_match_what_update_flags_stores() {
+        let conn = crate::store::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, address, kind) VALUES (1, 'a@b.example', 'imap');
+             INSERT INTO folders (id, account_id, path, name) VALUES (1, 1, 'INBOX', 'Inbox');
+             INSERT INTO messages (id, account_id, date, unread, flagged) VALUES (1, 1, 0, 1, 0), (2, 1, 0, 0, 1), (3, 1, 0, 1, 1);
+             INSERT INTO message_folders (message_id, folder_id, uid) VALUES (1, 1, 10), (2, 1, 20), (3, 1, NULL);",
+        )
+        .unwrap();
+        let flags = folder_flags(&conn, 1).unwrap();
+        assert_eq!(flags.len(), 2, "a message without a UID is not on the server yet");
+        assert_eq!(flags[&10], (true, false));
+        assert_eq!(flags[&20], (false, true));
+        assert!(update_flags(&conn, 1, 10, false, false).unwrap());
+        assert!(!update_flags(&conn, 1, 20, false, true).unwrap(), "no change, no write");
+        assert_eq!(folder_flags(&conn, 1).unwrap()[&10], (false, false));
     }
 
     #[test]

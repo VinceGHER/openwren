@@ -53,7 +53,21 @@ pub fn open(path: &Path, key: &str) -> Result<Connection> {
     // A wrong key only shows when the file is first read.
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
+    // In WAL mode NORMAL is still safe against corruption: a power cut can only lose the
+    // last commits. FULL would wait for the disk on every commit, such as each draft save.
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
     configure(&mut conn)?;
+    Ok(conn)
+}
+
+/// A second connection to a database that `open` has prepared, for reading only.
+/// The window's lists read through it, so they never wait while sync writes: in WAL
+/// mode a reader sees every finished write and is not blocked by one in progress.
+pub fn open_reader(path: &Path, key: &str) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(&format!("PRAGMA key = {};", key_literal(key)?))?;
+    conn.pragma_update(None, "query_only", "ON")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
     Ok(conn)
 }
 
@@ -181,6 +195,26 @@ mod tests {
     }
 
     const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    #[test]
+    fn reader_sees_finished_writes_and_cannot_write() {
+        let path = temp_db("reader");
+        let writer = open(&path, KEY).unwrap();
+        let reader = open_reader(&path, KEY).unwrap();
+        let synchronous: i64 = writer.pragma_query_value(None, "synchronous", |r| r.get(0)).unwrap();
+        assert_eq!(synchronous, 1, "NORMAL");
+        // A write in progress does not block the reader, and is not seen until it is committed.
+        writer.execute_batch("BEGIN; INSERT INTO settings (key, value) VALUES ('k', 'v');").unwrap();
+        let count = |c: &Connection| c.query_row("SELECT count(*) FROM settings WHERE key = 'k'", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count(&reader), 0);
+        writer.execute_batch("COMMIT").unwrap();
+        assert_eq!(count(&reader), 1);
+        assert!(reader.execute("DELETE FROM settings", []).is_err(), "the reader is read-only");
+        drop((writer, reader));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
 
     fn temp_db(name: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("openwren-{name}-{}.db", std::process::id()));
