@@ -10,7 +10,7 @@ description: Every network request the OpenWren email client makes, what the dai
 <p class="lead">OpenWren has no server that sees your mail. This page lists every network request the app makes, and to whom.</p>
 
 <div class="grid-4">
-  <div class="card"><h3>Your mail stays with you</h3><p>Encrypted on your computer. The app talks to your mail servers.</p></div>
+  <div class="card"><h3>Your mail stays with you</h3><p>Encrypted on your computer or phone. The app talks to your mail servers.</p></div>
   <div class="card"><h3>Two requests of its own</h3><p>A version check and an anonymous count. Each has a switch.</p></div>
   <div class="card"><h3>AI is off by default</h3><p>When on, it sends only what you ask about, with details masked.</p></div>
   <div class="card"><h3>Never collected</h3><p>No name, no address, no mail, no identifier.</p></div>
@@ -26,11 +26,26 @@ description: Every network request the OpenWren email client makes, what the dai
 | Remote images | Only when you click "Show images" on a message | The servers the message points to | You ask |
 | Unsubscribe | Only when you confirm that you want to unsubscribe from a mailing | The mailing's sender | You ask |
 | Anonymous usage request | Once a day, only if you chose to be counted | `stats.openwren.app` | Only if you said yes |
-| Looking for a new version | A few times a day, unless you switch it off | `packages.openwren.app` | Can be switched off |
+| Looking for a new version | A few times a day, unless you switch it off; not on Android | `packages.openwren.app` | Can be switched off |
 | Installing an update | Only when you click "Install and restart" (AppImage, Windows, macOS) | `packages.openwren.app` | You ask |
 | A summary, a draft, a rewrite or an answer from a model | Only if you entered a model server in Settings, AI, and only when you ask for one | The model server you entered, or OpenWren AI | Off until you switch it on |
 
 There are no others. Sender logos for well-known companies are bundled with the app and are not fetched online.
+
+<h2 id="delete-your-data">Deleting your data</h2>
+
+You can have your data deleted at any time, without giving a reason, in the OpenWren app or by email.
+
+- **Your OpenWren AI account, in the app.** Open Settings → AI, then the menu beside your address, and choose "Delete account". It ends the subscription and deletes the account at once.
+- **Your OpenWren AI account, by email.** You do not need the app. Write to [info@openwren.app](mailto:info@openwren.app?subject=Delete%20my%20OpenWren%20AI%20account) from the address of the account, with the subject "Delete my OpenWren AI account". We end the subscription and delete the account within 30 days, and tell you when it is done.
+- **What is deleted.** Your email address, whether you have a subscription, and your daily token counts. The count of codes mailed to your address that day, which cannot be read back, is removed separately, after that day.
+- **What is kept.** Polar sells the subscription and keeps its own records of the sale; ask Polar about those. If you wrote to us, we keep that email only as long as we need it to answer you.
+- **Mail on your computer or phone.** Remove the account in Settings → Accounts. This deletes its local mail and its saved password or sign-in token. Nothing changes on your mail server. We hold no copy, so there is nothing to ask us for.
+- **The anonymous usage count.** It carries no identifier, so we cannot find or delete one person's share of it. You can stop it in Settings → Privacy.
+
+<h2 id="contact">Contact</h2>
+
+Questions about privacy: [info@openwren.app](mailto:info@openwren.app). For anything that may be public, there are also [GitHub issues](https://github.com/VinceGHER/openwren/issues).
 
 ## The details
 
@@ -96,7 +111,7 @@ OpenWren does not use Google user data, or data obtained through Google Workspac
 
 ### Changes
 
-If the way OpenWren uses Google user data changes, this page is updated first, and the app asks for your consent again before using the data in a new way. The AI features are such a change: they stay off until you read what they send and switch them on, in Settings, AI or on the welcome screens. Last updated: 8 December 2026.
+If the way OpenWren uses Google user data changes, this page is updated first, and the app asks for your consent again before using the data in a new way. The AI features are such a change: they stay off until you read what they send and switch them on, in Settings, AI or on the welcome screens. Last updated: 27 December 2026.
 
 </details>
 
@@ -185,6 +200,18 @@ OpenWren never collects:
 - mail text
 - contacts
 - folder names or server names
+
+</details>
+
+<details class="fold" id="android">
+<summary><span>On Android<small>What differs on a phone.</small></span></summary>
+
+OpenWren for Android is published on Google Play by Hamnet. This page covers it too: where it says "your computer", the same is true of your phone. These points differ:
+
+- **Keys and passwords.** The key of the encrypted mail database, your passwords and your sign-in tokens are protected by Android's key store. OpenWren's data is left out of Android's backups.
+- **New mail while the app is closed.** About every 15 minutes the phone itself asks your mail servers for new mail and shows a notification. No push service is involved, neither ours nor Google's. You can switch this off in Settings → Notifications.
+- **New versions.** They come from Google Play. The app does not look for them itself.
+- **OpenWren AI.** It is not sold in the Android app. If you already subscribe, you can sign in, and the app reads the sign-in code from your inbox on the phone.
 
 </details>
 
