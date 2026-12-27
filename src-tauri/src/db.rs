@@ -310,10 +310,15 @@ pub fn announced(conn: &Connection, account_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// False also for a message that is gone.
+/// Those of these messages that are neither read nor gone, in the same order.
 #[cfg(any(target_os = "android", test))]
-pub fn is_unread(conn: &Connection, id: i64) -> Result<bool> {
-    Ok(conn.query_row("SELECT EXISTS (SELECT 1 FROM messages WHERE id = ?1 AND unread = 1)", [id], |r| r.get(0))?)
+pub fn still_unread(conn: &Connection, ids: &[i64]) -> Result<Vec<crate::sync::NewMail>> {
+    let mut stmt = conn.prepare("SELECT id, CASE from_name WHEN '' THEN from_address ELSE from_name END, subject FROM messages WHERE id = ?1 AND unread = 1")?;
+    let mut left = Vec::new();
+    for id in ids {
+        left.extend(stmt.query_row([id], |r| Ok(crate::sync::NewMail { id: r.get(0)?, from: r.get(1)?, subject: r.get(2)? })).optional()?);
+    }
+    Ok(left)
 }
 
 /// Apply server flags. Returns true when something changed.
@@ -1157,6 +1162,17 @@ pub fn set_sender_focus(conn: &Connection, id: i64, focused: bool) -> Result<Str
 mod tests {
     use super::*;
     use crate::model::AccountSettings;
+
+    #[test]
+    fn only_mail_that_is_still_unread_keeps_its_notification() {
+        let conn = crate::store::open_in_memory().unwrap();
+        conn.execute("INSERT INTO accounts (id, address, kind) VALUES (1, 'a@b.example', 'imap')", []).unwrap();
+        for (id, unread) in [(7, 1), (8, 0), (9, 1)] {
+            conn.execute("INSERT INTO messages (id, account_id, date, unread, from_address) VALUES (?1, 1, 0, ?2, 'c@d.example')", [id, unread]).unwrap();
+        }
+        let left = still_unread(&conn, &[9, 8, 7, 5]).unwrap();
+        assert_eq!(left.iter().map(|m| (m.id, m.from.as_str())).collect::<Vec<_>>(), [(9, "c@d.example"), (7, "c@d.example")]);
+    }
 
     #[test]
     fn ai_requests_are_listed_for_thirty_days_and_a_summary_goes_with_its_message() {

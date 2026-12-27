@@ -6,6 +6,7 @@
 //! in memory, its own syncing is made to connect again. If not, the check opens the database
 //! itself, without a window, looks at each inbox and stops.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -15,7 +16,7 @@ use jni::objects::{GlobalRef, JClass, JLongArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jlong};
 use jni::{JNIEnv, JavaVM};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{watch, Notify};
+use tokio::sync::watch;
 
 use crate::db::{self, Db};
 use crate::error::{Error, Result};
@@ -43,13 +44,18 @@ static APP_STARTED: AtomicBool = AtomicBool::new(false);
 static CHECKING: Mutex<()> = Mutex::new(());
 /// The message whose notification was tapped, until the window takes it. 0 stands for the inbox.
 static OPENED: Mutex<Option<i64>> = Mutex::new(None);
-/// Told when the running app has looked through an account, or failed to.
-static LOOKED: Notify = Notify::const_new();
 
 /// True while the check under way has to end.
 fn stopping() -> &'static watch::Sender<bool> {
     static STOPPING: OnceLock<watch::Sender<bool>> = OnceLock::new();
     STOPPING.get_or_init(|| watch::channel(false).0)
+}
+
+/// For each account, the network generation of the connection with which the running app last
+/// looked through it, or failed to.
+fn looked() -> &'static watch::Sender<HashMap<i64, u64>> {
+    static LOOKED: OnceLock<watch::Sender<HashMap<i64, u64>>> = OnceLock::new();
+    LOOKED.get_or_init(Default::default)
 }
 
 // ---------- calls to MailCheck.kt ----------
@@ -78,21 +84,38 @@ pub fn show(mail: &[NewMail]) {
     });
 }
 
-/// Take away the notifications of mail that was meanwhile read or removed, here or elsewhere.
-pub fn dismiss_read(db: &Db) {
-    let shown = with_java(|env, class, context| {
-        let ids: JLongArray = env.call_static_method(class, "shown", "(Landroid/content/Context;)[J", &[JValue::Object(context)])?.l()?.into();
+/// The messages that have a notification: `shown` one each, `grouped` one together.
+fn ids_from(method: &str) -> Vec<i64> {
+    with_java(|env, class, context| {
+        let ids: JLongArray = env.call_static_method(class, method, "(Landroid/content/Context;)[J", &[JValue::Object(context)])?.l()?.into();
         let mut out = vec![0; env.get_array_length(&ids)? as usize];
         env.get_long_array_region(&ids, 0, &mut out)?;
         Ok(out)
-    });
-    let Some(shown) = shown.filter(|ids: &Vec<i64>| !ids.is_empty()) else { return };
-    let done: Vec<i64> = {
-        let conn = db::lock(db);
-        shown.into_iter().filter(|id| !db::is_unread(&conn, *id).unwrap_or(true)).collect()
-    };
-    for id in done {
-        with_java(|env, class, context| env.call_static_method(class, "dismiss", "(Landroid/content/Context;J)V", &[JValue::Object(context), JValue::Long(id)]).map(|_| ()));
+    })
+    .unwrap_or_default()
+}
+
+fn dismiss(id: i64) {
+    with_java(|env, class, context| env.call_static_method(class, "dismiss", "(Landroid/content/Context;J)V", &[JValue::Object(context), JValue::Long(id)]).map(|_| ()));
+}
+
+/// Take away the notifications of mail that was meanwhile read or removed, here or elsewhere.
+pub fn dismiss_read(db: &Db) {
+    let (shown, grouped) = (ids_from("shown"), ids_from("grouped"));
+    if let Ok(left) = db::still_unread(&db::lock(db), &shown) {
+        shown.iter().filter(|id| left.iter().all(|m| m.id != **id)).for_each(|id| dismiss(*id));
+    }
+    let Ok(left) = db::still_unread(&db::lock(db), &grouped) else { return };
+    if left.len() == grouped.len() {
+        return;
+    }
+    if left.is_empty() {
+        dismiss(0);
+    } else if let Ok(json) = serde_json::to_string(&left) {
+        with_java(|env, class, context| {
+            let json = env.new_string(json)?;
+            env.call_static_method(class, "showGroup", "(Landroid/content/Context;Ljava/lang/String;)V", &[JValue::Object(context), JValue::Object(&json)]).map(|_| ())
+        });
     }
 }
 
@@ -124,11 +147,10 @@ pub fn app_ready(app: &AppHandle) {
     schedule(&app.state::<AppState>().db);
 }
 
-/// What the app's own syncing reports, for a check that waits for it.
-pub fn progress(progress: &Progress) {
-    if ["checked", "error"].contains(&progress.phase.as_str()) {
-        LOOKED.notify_one();
-    }
+/// The app's own syncing looked through an account, or failed to, with a connection opened in
+/// this network generation.
+pub fn looked_through(account_id: i64, generation: u64) {
+    looked().send_modify(|all| drop(all.insert(account_id, generation)));
 }
 
 #[tauri::command]
@@ -195,14 +217,13 @@ async fn check_alone(database: &Path) -> Result<()> {
 /// The app is in memory, but Android may have frozen it: its connections are likely dead. Have
 /// it connect again, and keep it awake until each account has been looked through.
 async fn check_in_app(app: &AppHandle) {
-    let accounts = db::list_accounts(&db::lock(&app.state::<AppState>().db)).map_or(0, |a| a.len());
+    let accounts = db::list_accounts(&db::lock(&app.state::<AppState>().db)).unwrap_or_default();
+    // Only what a connection opened from now on has seen counts, not a sync that ended earlier.
+    let before = crate::network::generation();
+    let mut looked = looked().subscribe();
     crate::network::report();
-    let _ = tokio::time::timeout(ACCOUNT_LIMIT, async {
-        for _ in 0..accounts {
-            LOOKED.notified().await;
-        }
-    })
-    .await;
+    let all = looked.wait_for(|looked| accounts.iter().all(|a| looked.get(&a.id).is_some_and(|with| *with > before)));
+    let _ = tokio::time::timeout(ACCOUNT_LIMIT, all).await;
 }
 
 fn check(data: &Path) {

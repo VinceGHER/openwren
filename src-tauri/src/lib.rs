@@ -303,8 +303,6 @@ struct UiNotifier(AppHandle);
 
 impl sync::Notifier for UiNotifier {
     fn progress(&self, progress: Progress) {
-        #[cfg(target_os = "android")]
-        android_mail::progress(&progress);
         let _ = self.0.emit("sync-progress", progress);
     }
     fn changed(&self, account_id: i64) {
@@ -355,10 +353,14 @@ async fn wait_for_news(mut session: Session, wake: &Notify) -> Result<Session> {
 async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify, failures: &mut u32) -> Result<()> {
     let state = app.state::<AppState>();
     let notifier = UiNotifier(app.clone());
+    #[cfg(target_os = "android")]
+    let opened = network::generation();
     let mut session = connect_account(&state, account_id).await?;
     loop {
         sync::run_ops(&state.db, &mut session, account_id).await?;
         sync::sync_headers(&state.db, &mut session, account_id, &notifier).await?;
+        #[cfg(target_os = "android")]
+        android_mail::looked_through(account_id, opened);
         // Sender checks of mail synced by an earlier version come before message text:
         // they are small, and logos and warnings depend on them. Newest mail first.
         let unread_headers = sync::sync_header_info(&state.db, &mut session, account_id, HEADER_INFO_PER_ROUND).await?;
@@ -415,6 +417,8 @@ fn spawn_account(app: AppHandle, account_id: i64) {
                     continue;
                 }
                 failures += 1;
+                #[cfg(target_os = "android")]
+                android_mail::looked_through(account_id, opened);
                 // Right after a change the network may not be back yet. That is no news to show.
                 if !network::changed_within(NETWORK_SETTLING) {
                     let _ = app.emit("sync-progress", Progress { account_id, phase: "error".into(), done: 0, total: 0, message: e.0 });

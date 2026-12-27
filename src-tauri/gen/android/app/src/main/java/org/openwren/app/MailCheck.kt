@@ -12,18 +12,21 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import org.json.JSONArray
+import org.json.JSONObject
 
 /** New mail: its notifications, and the check for it while OpenWren is closed. Its other half is src/android_mail.rs. */
 object MailCheck {
   const val OPEN_MAIL = "org.openwren.app.OPEN_MAIL"
   const val MESSAGE = "message"
   const val CHANNEL = "mail"
+  private const val GROUPED = "grouped"
   private const val TAG = "mail"
   private const val JOB = 1
   /** More messages than this at once get one notification together. */
@@ -79,21 +82,31 @@ object MailCheck {
     val to = NotificationManagerCompat.from(context)
     if (!to.areNotificationsEnabled()) return
     addChannel(context)
-    val mail = JSONArray(json).let { list -> List(list.length()) { list.getJSONObject(it) } }
-    val text = { m: org.json.JSONObject -> m.getString("subject").ifBlank { "(no subject)" } }
-    if (mail.size > EACH) {
-      val style = NotificationCompat.InboxStyle()
-      mail.take(EACH).forEach { style.addLine("${it.getString("from")}  ${text(it)}") }
-      val senders = mail.map { it.getString("from") }.distinct().take(3).joinToString(", ")
-      notify(context, 0, base(context, 0).setContentTitle("${mail.size} new messages").setContentText(senders).setStyle(style).setNumber(mail.size).build())
-      return
-    }
+    val mail = listed(json)
+    if (mail.size > EACH) return showGroup(context, json)
     // Oldest first, so the newest ends up on top.
     for (m in mail.reversed()) {
       val id = m.getLong("id")
       notify(context, id.toInt(), base(context, id).setContentTitle(m.getString("from")).setContentText(text(m)).build())
     }
   }
+
+  /** One notification for all of `json`, in place of an earlier one. That one's sound is not repeated. */
+  @JvmStatic
+  fun showGroup(context: Context, json: String) {
+    if (onScreen()) return
+    val mail = listed(json)
+    val style = NotificationCompat.InboxStyle()
+    mail.take(EACH).forEach { style.addLine("${it.getString("from")}  ${text(it)}") }
+    val senders = mail.map { it.getString("from") }.distinct().take(3).joinToString(", ")
+    val title = if (mail.size == 1) "1 new message" else "${mail.size} new messages"
+    val ids = Bundle().apply { putLongArray(GROUPED, mail.map { it.getLong("id") }.toLongArray()) }
+    notify(context, 0, base(context, 0).setContentTitle(title).setContentText(senders).setStyle(style).setNumber(mail.size).addExtras(ids).build())
+  }
+
+  private fun listed(json: String) = JSONArray(json).let { list -> List(list.length()) { list.getJSONObject(it) } }
+
+  private fun text(m: JSONObject) = m.getString("subject").ifBlank { "(no subject)" }
 
   private fun notify(context: Context, id: Int, notification: Notification) {
     try {
@@ -118,10 +131,15 @@ object MailCheck {
       .setOnlyAlertOnce(true)
   }
 
-  /** The messages that have a notification now. */
+  /** The messages that have a notification of their own now. */
   @JvmStatic
   fun shown(context: Context): LongArray =
     manager(context).activeNotifications.filter { it.tag == TAG && it.id != 0 }.map { it.id.toLong() }.toLongArray()
+
+  /** The messages in the notification that stands for many. */
+  @JvmStatic
+  fun grouped(context: Context): LongArray =
+    manager(context).activeNotifications.find { it.tag == TAG && it.id == 0 }?.notification?.extras?.getLongArray(GROUPED) ?: LongArray(0)
 
   @JvmStatic
   fun dismiss(context: Context, id: Long) = NotificationManagerCompat.from(context).cancel(TAG, id.toInt())
