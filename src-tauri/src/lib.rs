@@ -353,9 +353,11 @@ async fn wait_for_news(mut session: Session, wake: &Notify) -> Result<Session> {
 async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify, failures: &mut u32) -> Result<()> {
     let state = app.state::<AppState>();
     let notifier = UiNotifier(app.clone());
+    let mut session = connect_account(&state, account_id).await?;
+    // Read only now: the network may have changed while this connection was being opened. One from
+    // before the change fails when it is next used, and so is never reported below.
     #[cfg(target_os = "android")]
     let opened = network::generation();
-    let mut session = connect_account(&state, account_id).await?;
     loop {
         sync::run_ops(&state.db, &mut session, account_id).await?;
         sync::sync_headers(&state.db, &mut session, account_id, &notifier).await?;
