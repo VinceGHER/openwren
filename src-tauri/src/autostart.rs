@@ -70,7 +70,7 @@ pub fn apply(_app: &tauri::AppHandle, enabled: bool) {
 }
 
 /// Make the login item (macOS) or registry entry (Windows) match the setting.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn apply(app: &tauri::AppHandle, enabled: bool) {
     use tauri_plugin_autostart::ManagerExt;
     if cfg!(debug_assertions) {
@@ -81,6 +81,10 @@ pub fn apply(app: &tauri::AppHandle, enabled: bool) {
         eprintln!("Could not update start at login: {e}");
     }
 }
+
+/// A phone has no login to start at.
+#[cfg(mobile)]
+pub fn apply(_app: &tauri::AppHandle, _enabled: bool) {}
 
 fn write(path: &Path, enabled: bool) -> std::io::Result<()> {
     if !enabled {

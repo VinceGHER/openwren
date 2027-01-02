@@ -5,6 +5,7 @@
 //! of the previous version is removed. All versions carry the same Message-ID,
 //! which is how the copies are found.
 
+use crate::attached;
 use crate::db::{self, Db};
 use crate::error::Result;
 use crate::imap::Session;
@@ -27,11 +28,9 @@ fn build(db: &Db, draft_id: i64) -> Result<Option<(String, String, Vec<u8>)>> {
     let files = draft
         .attachments
         .iter()
-        // Only files the user chose in the file dialog are ever read.
-        .filter(|path| db::was_picked(&db::lock(db), path).unwrap_or(false))
         .filter_map(|path| {
             let name = std::path::Path::new(path).file_name()?.to_str()?.to_string();
-            Some(smtp::FilePart { mime_type: smtp::mime_for(&name).to_string(), name, data: std::fs::read(path).ok()? })
+            Some(smtp::FilePart { mime_type: smtp::mime_for(&name).to_string(), name, data: attached::read(db, path).ok()? })
         })
         .collect();
     let built = smtp::build(&smtp::Outgoing {

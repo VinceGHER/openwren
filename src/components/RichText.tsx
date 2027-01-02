@@ -27,7 +27,7 @@ function Tool({ label, active, onClick, children }: { label: string; active: boo
       // Keep the text selection: do not move focus to the button.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className={`inline-flex size-7 items-center justify-center rounded-md hover:bg-hover ${active ? "bg-sel text-brand" : "text-ink2"}`}
+      className={`inline-flex size-7 flex-none touch:size-10 items-center justify-center rounded-md hover:bg-hover ${active ? "bg-sel text-brand" : "text-ink2"}`}
     >
       {children}
     </button>
@@ -96,7 +96,7 @@ export function RichText({ initial, onChange, label, autoFocus, className = "", 
       <div className="selectable -mb-px h-px flex-none" aria-hidden="true" />
       {/* Scrolling to the end of the text stops there: it does not go on to scroll the message behind the box. */}
       <EditorContent editor={editor} className="rich min-h-0 flex-1 overflow-y-auto overscroll-contain leading-relaxed" />
-      <div className="order-first mb-2 flex flex-none flex-wrap items-center gap-1 rounded-[10px] bg-canvas px-2 py-1" role="toolbar" aria-label="Formatting">
+      <div className="order-first mb-2 flex flex-none flex-wrap items-center gap-1 rounded-[10px] bg-canvas px-2 py-1 phone:flex-nowrap phone:gap-0 phone:overflow-x-auto phone:px-1 phone:[scrollbar-width:none]" role="toolbar" aria-label="Formatting">
         <Tool label="Bold" active={active.bold} onClick={() => chain().toggleBold().run()}>
           <IconBold size={17} />
         </Tool>

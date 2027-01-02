@@ -1,4 +1,4 @@
-import { IconAlertCircle, IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPencil, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconWand, IconX } from "@tabler/icons-react";
+import { IconAlertCircle, IconArrowLeft, IconArrowUp, IconBell, IconCloudDownload, IconCode, IconFilter, IconHeart, IconInfoCircle, IconMail, IconPalette, IconPencil, IconPower, IconShieldLock, IconSignature, IconTrash, IconUserCircle, IconWand, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import logo from "../../src-tauri/icons/128x128.png";
 import { backend, errorText } from "../backend";
@@ -9,6 +9,8 @@ import { TEXT_SIZES, fontChoice } from "../lib/font";
 import { REPOSITORY, SPONSOR_PAGE, WEBSITE } from "../lib/links";
 import { pictureFromFile, signatureHtml } from "../lib/signature";
 import { useStore } from "../store";
+import { useBack } from "../lib/back";
+import { DEVICE, isAndroid, usePhone } from "../lib/device";
 import type { SettingsPage } from "../store";
 import type { Rule, SavedSignature } from "../types";
 import { statusText } from "./FolderPane";
@@ -119,7 +121,13 @@ function Accounts() {
             setOver(null);
           }}
         >
-          {accounts.length > 1 && (
+          {/* Fingers cannot drag here, so on Android each account but the first moves up instead. */}
+          {accounts.length > 1 && isAndroid && (
+            <IconButton label={`Move ${a.address} up`} className={index === 0 ? "invisible" : ""} onClick={() => void move(a.id, index - 1)}>
+              <IconArrowUp size={18} />
+            </IconButton>
+          )}
+          {accounts.length > 1 && !isAndroid && (
             <button
               type="button"
               draggable
@@ -169,7 +177,7 @@ function Accounts() {
             </span>
           ) : confirm === a.id ? (
             <>
-              <span className="text-[13px] text-ink2">Remove from this computer?</span>
+              <span className="text-[13px] text-ink2">Remove from this {DEVICE}?</span>
               <Button className="h-8 text-danger" onClick={() => void remove(a.id)}>
                 Remove
               </Button>
@@ -199,7 +207,7 @@ function Accounts() {
         Add account
       </Button>
       <p className="mt-2 text-xs text-ink3">
-        {accounts.length > 1 && `Drag an account by its dots to change the order here and in the folder list. In "All inboxes", new mail is written from the first account. `}
+        {accounts.length > 1 && `${isAndroid ? "The arrow moves an account up, to" : "Drag an account by its dots to"} change the order here and in the folder list. In "All inboxes", new mail is written from the first account. `}
         The pencil beside an account changes its name, password and servers. Removing an account deletes its local copy and saved password. Nothing changes on the mail server.
       </p>
       <Problem text={error} />
@@ -499,7 +507,7 @@ function Sync() {
   return (
     <>
       <Options
-        label="Keep message text on this computer"
+        label={`Keep message text on this ${DEVICE}`}
         value={settings.body_days ?? "0"}
         onChange={(v) => void setSetting("body_days", v)}
         options={[
@@ -586,7 +594,7 @@ function Appearance() {
         options={[
           ["inter", "Inter"],
           ["nunito", "Nunito (rounded)"],
-          ["system", systemFont ? `This computer's font (${systemFont})` : "This computer's font"],
+          ["system", systemFont ? `This ${DEVICE}'s font (${systemFont})` : `This ${DEVICE}'s font`],
         ]}
       />
       <Options label="Text size" value={settings.text_size ?? "15"} onChange={(v) => void setSetting("text_size", v)} options={TEXT_SIZES} />
@@ -642,13 +650,17 @@ function Privacy() {
       <p className={note}>A warning appears when your mail server could not confirm the sender, when the sender's name claims to be a company the address does not belong to, when a link shows one site but leads to another, or when an address imitates ordinary letters with look-alike ones from another alphabet.</p>
       <Options label="Company logos for well-known senders" value={settings.brand_logos === "off" ? "off" : "on"} onChange={(v) => void setSetting("brand_logos", v)} options={onOff} />
       <p className={note}>The logos are part of OpenWren, so nothing is looked up online. A logo appears only when the address belongs to that company and your mail server confirmed the sender; while OpenWren is still learning which server that is, or if yours does no such checks, senders keep their initials.</p>
-      <Options label="Look for new versions" value={settings.update_check === "off" ? "off" : "on"} onChange={(v) => void setSetting("update_check", v)} options={onOff} />
-      <p className={note}>A few times a day OpenWren downloads one small public file that says which version is the newest, and tells you when yours is older. The request carries nothing about you or this computer.</p>
+      {!isAndroid && (
+        <>
+          <Options label="Look for new versions" value={settings.update_check === "off" ? "off" : "on"} onChange={(v) => void setSetting("update_check", v)} options={onOff} />
+          <p className={note}>A few times a day OpenWren downloads one small public file that says which version is the newest, and tells you when yours is older. The request carries nothing about you or this {DEVICE}.</p>
+        </>
+      )}
       <Options label="Anonymous usage count" value={settings.usage_stats === "on" ? "on" : "off"} onChange={(v) => void setSetting("usage_stats", v)} options={onOff} />
       <p className={note}>Once a day OpenWren tells the project that one more copy is in use. Knowing that people rely on it is what motivates the maintainer to keep the code maintained in the long term. It is sent only if you switch it on. The request carries no name, address, mail or identifier, and the server keeps only totals.</p>
       <div className="mb-1 font-semibold">Blocked senders</div>
       <p className="mb-2 text-[13px] text-ink2">
-        Mail from these senders goes straight to Junk, without a notification. To block someone, right-click one of their messages and choose "Block sender". OpenWren does the moving, so it happens while OpenWren is running.
+        Mail from these senders goes straight to Junk, without a notification. To block someone, {isAndroid ? "hold" : "right-click"} one of their messages and choose "Block sender". OpenWren does the moving, so it happens while OpenWren is running.
       </p>
       {blockedList.length === 0 ? (
         <p className="mb-4 text-[13px] text-ink3">Nobody is blocked.</p>
@@ -812,13 +824,28 @@ function Rules() {
   );
 }
 
+/** Whether Android shows our notifications. Looked up again when the user comes back from Android's settings. */
+function useNotificationsAllowed(): boolean {
+  const [allowed, setAllowed] = useState(true);
+  useEffect(() => {
+    if (!isAndroid) return;
+    const look = () => void (document.visibilityState === "visible" && backend.notificationsAllowed().then(setAllowed, () => {}));
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, []);
+  return allowed;
+}
+
 function Notifications() {
   const settings = useStore((s) => s.settings);
   const setSetting = useStore((s) => s.setSetting);
+  const allowed = useNotificationsAllowed();
+  const on = settings.notifications !== "off";
   return (
     <>
       <Options
-        label="Desktop notification when new mail arrives in Focused"
+        label={isAndroid ? "Notification when new mail arrives in Focused" : "Desktop notification when new mail arrives in Focused"}
         value={settings.notifications ?? "on"}
         onChange={(v) => void setSetting("notifications", v)}
         options={[
@@ -826,7 +853,30 @@ function Notifications() {
           ["off", "Off"],
         ]}
       />
-      <p className="text-[13px] text-ink2">Notifications appear only while OpenWren is running. Whether it keeps running in the tray is set under Startup and tray.</p>
+      {on && !allowed && (
+        <div className="mb-4">
+          <p className="mb-2 text-[13px] text-danger">Android blocks OpenWren's notifications, so none are shown.</p>
+          <Button onClick={() => void backend.openNotificationSettings()}>Allow them in Android's settings</Button>
+        </div>
+      )}
+      {isAndroid && on && (
+        <Options
+          label="Check for mail when OpenWren is closed"
+          value={settings.check_closed ?? "on"}
+          onChange={(v) => void setSetting("check_closed", v)}
+          options={[
+            ["on", "On"],
+            ["off", "Off"],
+          ]}
+        />
+      )}
+      <p className="text-[13px] text-ink2">
+        {!isAndroid
+          ? "Notifications appear only while OpenWren is running. Whether it keeps running in the tray is set under Startup and tray."
+          : settings.check_closed === "off"
+            ? "Notifications appear only while OpenWren is running."
+            : "While OpenWren is closed, it looks for new mail about every 15 minutes. Android decides when exactly, and may wait longer to save battery."}
+      </p>
     </>
   );
 }
@@ -981,8 +1031,8 @@ function About() {
           <div className="text-ink2">{info ? `Version ${info.version}` : "Browser preview on sample mail"}</div>
         </div>
       </div>
-      <p className="mt-4">An open-source mail client. Your mail is kept on this computer, encrypted, and in sync with your mail server.</p>
-      <Updates version={info?.version ?? ""} />
+      <p className="mt-4">An open-source mail client. Your mail is kept on this {DEVICE}, encrypted, and in sync with your mail server.</p>
+      {!isAndroid && <Updates version={info?.version ?? ""} />}
       <div className="mt-4 text-[13px]">
         <div className={row}>
           <span className={name}>Licence</span>
@@ -1081,6 +1131,12 @@ export function Settings() {
   const setDialog = useStore((s) => s.setDialog);
   const close = () => setDialog(null);
   const Page = content[page];
+  // On a phone the sections are a page of their own, and each opens over it.
+  const phone = usePhone();
+  const sections = useStore((s) => s.settingsSections);
+  const showSections = !phone || sections;
+  const back = () => (phone && !sections ? setDialog("settings") : close());
+  useBack(true, back);
   return (
     <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/30 p-4" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
@@ -1090,31 +1146,45 @@ export function Settings() {
         className="flex h-[560px] max-h-full w-[820px] max-w-full overflow-hidden rounded-[14px] border border-edge bg-card shadow-xl"
         onKeyDown={(e) => e.key === "Escape" && close()}
       >
-        <nav className="w-[210px] flex-none bg-canvas px-2 py-4" aria-label="Settings sections">
-          <div className="px-2 pb-3 text-lg font-semibold">Settings</div>
-          {pages.map(([id, name, Icon]) => (
+        {showSections && <nav className="w-[210px] flex-none bg-canvas px-2 py-4 phone:w-full phone:overflow-y-auto phone:bg-card phone:pt-1" aria-label="Settings sections">
+          <div className="flex items-center px-2 pb-3 text-lg font-semibold phone:px-0 phone:pb-1">
+            {phone && (
+              <IconButton label="Close settings" onClick={close}>
+                <IconArrowLeft size={21} stroke={1.6} />
+              </IconButton>
+            )}
+            Settings
+          </div>
+          {pages.filter(([id]) => !isAndroid || id !== "startup").map(([id, name, Icon]) => (
             <button
               key={id}
               type="button"
-              aria-current={page === id}
+              aria-current={!phone && page === id}
               onClick={() => setDialog("settings", id)}
-              className={`flex w-full items-center gap-2 rounded-full px-3 py-1.5 text-left ${page === id ? "bg-sel" : "hover:bg-hover"}`}
+              className={`flex w-full items-center gap-2 rounded-full px-3 py-1.5 touch:gap-3 touch:py-3 text-left ${!phone && page === id ? "bg-sel" : "hover:bg-hover"}`}
             >
               <Icon size={18} className={id === "sponsor" ? "text-danger" : "text-ink2"} />
               <span className={id === "sponsor" ? "text-danger" : undefined}>{name}</span>
             </button>
           ))}
-        </nav>
-        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-4">
+        </nav>}
+        {(!phone || !sections) && <div className="min-w-0 flex-1 overflow-y-auto px-6 py-4 phone:px-4 phone:pt-1">
           <div className="mb-3 flex items-center">
+            {phone && (
+              <IconButton label="Back" className="-ml-2" onClick={back}>
+                <IconArrowLeft size={21} stroke={1.6} />
+              </IconButton>
+            )}
             <h2 className="text-base font-semibold">{pages.find((p) => p[0] === page)?.[1]}</h2>
             {page === "ai" && <AiSwitch />}
-            <IconButton label="Close settings" className="ml-auto" onClick={close}>
-              <IconX size={20} />
-            </IconButton>
+            {!phone && (
+              <IconButton label="Close settings" className="ml-auto" onClick={close}>
+                <IconX size={20} />
+              </IconButton>
+            )}
           </div>
           <Page />
-        </div>
+        </div>}
       </div>
     </div>
   );

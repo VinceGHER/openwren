@@ -26,7 +26,7 @@ export function SearchChips() {
   const setFilters = useStore((s) => s.setFilters);
   const accounts = useStore((s) => s.accounts);
   return (
-    <div className="mt-2 flex flex-none flex-wrap items-center gap-1.5" role="toolbar" aria-label="Search filters">
+    <div className="mt-2 flex flex-none flex-wrap items-center gap-1.5 phone:-mx-3 phone:flex-nowrap phone:overflow-x-auto phone:px-3 phone:*:flex-none phone:[scrollbar-width:none]" role="toolbar" aria-label="Search filters">
       <Chip on={filters.accountId === null} onClick={() => setFilters({ accountId: null })}>
         All accounts
       </Chip>

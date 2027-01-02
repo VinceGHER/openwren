@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button, IconButton } from "../../components/ui";
 import { longTime } from "../../lib/dates";
 import { useStore } from "../../store";
+import { useBack } from "../../lib/back";
+import { DEVICE, isAndroid } from "../../lib/device";
 
 const KINDS: Record<string, string> = { summary: "a summary", reply: "a reply draft", draft: "a new mail", rewrite: "a rewrite", ask: "an answer", search: "a search plan" };
 
@@ -47,6 +49,7 @@ export function SendPreview() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+  useBack(!!(preview || sent), close);
   if (!preview && !sent) return null;
   const host = preview ? preview.host : sent!.request.host;
   const box = "selectable rounded-[10px] border border-edge bg-canvas px-4 py-3 font-sans text-[13px] leading-relaxed whitespace-pre-wrap text-ink";
@@ -96,7 +99,7 @@ export function SendPreview() {
           </label>
         )}
         <div className="flex flex-none items-center gap-2 px-6 py-4">
-          <span className="min-w-0 flex-1 text-[13px] text-ink2">Highlighted words stand in for details that stay on this computer.{preview ? " Point at one to see what it stands for." : " The app's fixed instruction to the model, which holds none of your mail, is not shown."}</span>
+          <span className="min-w-0 flex-1 text-[13px] text-ink2">Highlighted words stand in for details that stay on this {DEVICE}.{preview ? isAndroid ? "" : " Point at one to see what it stands for." : " The app's fixed instruction to the model, which holds none of your mail, is not shown."}</span>
           {preview && (
             <>
               <Button onClick={() => preview.answer(null)}>Cancel</Button>

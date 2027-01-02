@@ -290,6 +290,37 @@ pub fn delete_uids(conn: &Connection, folder_id: i64, uids: &[u32]) -> Result<()
     Ok(())
 }
 
+/// New mail that is still to be announced and has not been read meanwhile, newest first.
+pub fn to_announce(conn: &Connection, account_id: i64) -> Result<Vec<crate::sync::NewMail>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, CASE from_name WHEN '' THEN from_address ELSE from_name END, subject FROM messages
+          WHERE account_id = ?1 AND announce = 1 AND unread = 1 ORDER BY date DESC",
+    )?;
+    let found = stmt.query_map([account_id], |r| Ok(crate::sync::NewMail { id: r.get(0)?, from: r.get(1)?, subject: r.get(2)? }))?.collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+pub fn set_to_announce(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("UPDATE messages SET announce = 1 WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn announced(conn: &Connection, account_id: i64) -> Result<()> {
+    conn.execute("UPDATE messages SET announce = 0 WHERE account_id = ?1 AND announce = 1", [account_id])?;
+    Ok(())
+}
+
+/// Those of these messages that are neither read nor gone, in the same order.
+#[cfg(any(target_os = "android", test))]
+pub fn still_unread(conn: &Connection, ids: &[i64]) -> Result<Vec<crate::sync::NewMail>> {
+    let mut stmt = conn.prepare("SELECT id, CASE from_name WHEN '' THEN from_address ELSE from_name END, subject FROM messages WHERE id = ?1 AND unread = 1")?;
+    let mut left = Vec::new();
+    for id in ids {
+        left.extend(stmt.query_row([id], |r| Ok(crate::sync::NewMail { id: r.get(0)?, from: r.get(1)?, subject: r.get(2)? })).optional()?);
+    }
+    Ok(left)
+}
+
 /// Apply server flags. Returns true when something changed.
 pub fn update_flags(conn: &Connection, folder_id: i64, uid: u32, unread: bool, flagged: bool) -> Result<bool> {
     let changed = conn.execute(
@@ -1131,6 +1162,17 @@ pub fn set_sender_focus(conn: &Connection, id: i64, focused: bool) -> Result<Str
 mod tests {
     use super::*;
     use crate::model::AccountSettings;
+
+    #[test]
+    fn only_mail_that_is_still_unread_keeps_its_notification() {
+        let conn = crate::store::open_in_memory().unwrap();
+        conn.execute("INSERT INTO accounts (id, address, kind) VALUES (1, 'a@b.example', 'imap')", []).unwrap();
+        for (id, unread) in [(7, 1), (8, 0), (9, 1)] {
+            conn.execute("INSERT INTO messages (id, account_id, date, unread, from_address) VALUES (?1, 1, 0, ?2, 'c@d.example')", [id, unread]).unwrap();
+        }
+        let left = still_unread(&conn, &[9, 8, 7, 5]).unwrap();
+        assert_eq!(left.iter().map(|m| (m.id, m.from.as_str())).collect::<Vec<_>>(), [(9, "c@d.example"), (7, "c@d.example")]);
+    }
 
     #[test]
     fn ai_requests_are_listed_for_thirty_days_and_a_summary_goes_with_its_message() {

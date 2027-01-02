@@ -1,16 +1,20 @@
 import { IconPaperclip, IconSignature, IconX } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { backend } from "../backend";
+import { backend, errorText } from "../backend";
 import { IconButton } from "../components/ui";
+import { isAndroid } from "../lib/device";
 import { useStore } from "../store";
 import type { Draft, SavedSignature } from "../types";
+
+/** The editors now open, by the draft they write, for files that were still being copied when another one closed. */
+const editors = new Set<{ id: () => number | undefined; add: (paths: string[]) => void }>();
 
 /**
  * Saves what is being written as a draft, shortly after the user stops typing, and once more
  * when the editor goes away. Shared by the composer and the reply box under a message.
- * `snapshot` gives the draft without its id; the id is kept here.
+ * `snapshot` gives the draft without its id; the id is kept here. `addFiles` attaches files.
  */
-export function useDraftSaving(initialId: number | undefined, snapshot: () => Draft) {
+export function useDraftSaving(initialId: number | undefined, snapshot: () => Draft, addFiles: (paths: string[]) => void) {
   const saveDraft = useStore((s) => s.saveDraft);
   const draftId = useRef(initialId);
   /** Changed since the last save. */
@@ -23,6 +27,13 @@ export function useDraftSaving(initialId: number | undefined, snapshot: () => Dr
   const [saved, setSaved] = useState(initialId !== undefined);
   const latest = useRef(snapshot);
   latest.current = snapshot;
+  const add = useRef(addFiles);
+  add.current = addFiles;
+  useEffect(() => {
+    const editor = { id: () => draftId.current, add: (paths: string[]) => add.current(paths) };
+    editors.add(editor);
+    return () => void editors.delete(editor);
+  }, []);
 
   /** Save now, if anything changed. Uses only refs, so it also works while the editor closes. */
   const flush = useRef(() => {
@@ -74,7 +85,21 @@ export function useDraftSaving(initialId: number | undefined, snapshot: () => Dr
   /** Resolves when the saves started so far are stored, also after the editor has gone away. */
   const stored = () => saving.current;
 
-  return { draftId, saved, touch, flush, finish, resume, current, stored };
+  /**
+   * Attach files that were ready only after this editor had gone away. The draft may be open in
+   * another editor by now, or changed by one: only the files are added to it, never the old text.
+   */
+  async function addLate(paths: string[]) {
+    await saving.current;
+    if (done.current) return;
+    const id = draftId.current;
+    const editor = id !== undefined && [...editors].find((e) => e.id() === id);
+    if (editor) return editor.add(paths);
+    const draft = id === undefined ? latest.current() : useStore.getState().drafts.find((d) => d.id === id);
+    if (draft) draftId.current = await saveDraft({ ...draft, attachments: [...draft.attachments, ...paths] });
+  }
+
+  return { draftId, saved, touch, flush, finish, resume, current, stored, addLate };
 }
 
 /**
@@ -119,9 +144,105 @@ export function SignatureSelect({ signatures, value, onChange, compact }: { sign
 /** "Attach" in the editor's toolbar. In the narrow reply box it is the paperclip alone, so the toolbar stays on one line. */
 export function AttachButton({ onClick, compact }: { onClick: () => void; compact?: boolean }) {
   return (
-    <button type="button" onClick={onClick} title="Attach a file" aria-label="Attach a file" className="flex flex-none items-center gap-1 rounded-md px-1.5 py-1 text-[13px] text-ink2 hover:bg-hover">
+    <button type="button" onClick={onClick} title="Attach a file" aria-label="Attach a file" className="flex flex-none items-center gap-1 rounded-md px-1.5 py-1 touch:px-2.5 touch:py-2.5 text-[13px] text-ink2 hover:bg-hover">
       <IconPaperclip size={16} /> {!compact && "Attach"}
     </button>
+  );
+}
+
+/** Larger files are read from disk with "Attach" instead of passing through the page. Few mail servers take them anyway. */
+const DROP_LIMIT = 50 * 1024 * 1024;
+
+/** The content of a file in base64. A folder cannot be read and fails. */
+function base64(file: File): Promise<string> {
+  return new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done((reader.result as string).replace(/^[^,]*,?/, ""));
+    reader.onerror = () => fail(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Dropping files onto a message being written attaches them. Spread `target` on the element
+ * that takes them; `over` is true while files are held above it, and `adding` while they are read.
+ * Files ready only after the editor has gone away go to `onLate`; `settled` waits for that too.
+ */
+export function useFileDrop(onFiles: (paths: string[]) => void, onError: (text: string) => void, onLate: (paths: string[]) => Promise<void>) {
+  // The pointer enters an inner element before it leaves the last one: count, to know when it is really gone.
+  const inside = useRef(0);
+  const [over, setOver] = useState(false);
+  /** Drops still being read. They are read one after another. */
+  const [batches, setBatches] = useState(0);
+  const queue = useRef(Promise.resolve());
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
+  const count = (n: number) => {
+    inside.current = Math.max(0, n);
+    setOver(inside.current > 0);
+  };
+  const hasFiles = (e: React.DragEvent) => !isAndroid && e.dataTransfer.types.includes("Files");
+
+  async function add(files: File[]) {
+    const paths: string[] = [];
+    const failed: string[] = [];
+    for (const file of files) {
+      if (file.size > DROP_LIMIT) {
+        failed.push(`${file.name} is larger than 50 MB. Use the Attach button for it.`);
+        continue;
+      }
+      const data = await base64(file).catch(() => null);
+      if (data === null) {
+        failed.push(`${file.name} could not be read. A folder cannot be attached.`);
+        continue;
+      }
+      await backend.keepDroppedFile(file.name, data).then(
+        (path) => paths.push(path),
+        (e) => failed.push(errorText(e)),
+      );
+    }
+    setBatches((n) => n - 1);
+    if (paths.length > 0) {
+      if (here.current) onFiles(paths);
+      else await onLate(paths).catch((e) => failed.push(errorText(e)));
+    }
+    // An editor that has gone away has no place left to show it.
+    if (failed.length > 0) (here.current ? onError : useStore.getState().showToast)(failed.join(" "));
+  }
+
+  // Capture: before the text editor, which would take the files for text to put in.
+  const target = {
+    onDragEnterCapture: (e: React.DragEvent) => void (hasFiles(e) && count(inside.current + 1)),
+    onDragLeaveCapture: (e: React.DragEvent) => void (hasFiles(e) && count(inside.current - 1)),
+    onDragOverCapture: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+    },
+    onDropCapture: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      count(0);
+      const files = [...e.dataTransfer.files];
+      if (files.length === 0) return;
+      setBatches((n) => n + 1);
+      queue.current = queue.current.then(() => add(files));
+    },
+  };
+  return { over, adding: batches > 0, target, settled: () => queue.current };
+}
+
+/** Covers a message being written while files are held above it. */
+export function DropHint() {
+  return (
+    <div className="pointer-events-none absolute inset-1 z-20 flex items-center justify-center gap-2 rounded-[12px] border-2 border-dashed border-line bg-soft/90 text-on-soft" aria-hidden="true">
+      <IconPaperclip size={20} /> Drop to attach
+    </div>
   );
 }
 

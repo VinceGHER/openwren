@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { backend, errorText } from "../../backend";
+import { SELLS_PLANS } from "../../lib/device";
 import { useStore } from "../../store";
 import type { AiAccount, AiPeriod, AiPlan } from "../../types";
 
@@ -71,10 +72,10 @@ export function useOpenWrenAi(proposedPeriod: AiPeriod = "month") {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   /** Asks the service for the account. Opening the panel does this, which is also the check that the service can be reached. */
-  const load = () => {
+  const load = (check = false) => {
     setResult(null);
     void backend
-      .aiAccount()
+      .aiAccount(check)
       .then((found) => {
         setAccount(found);
         // The service no longer accepts the sign-in, for instance after signing out on all computers from another one.
@@ -101,6 +102,7 @@ export function useOpenWrenAi(proposedPeriod: AiPeriod = "month") {
 
   /** Opens Polar's payment page, or shows the account when it turns out to be paid already. */
   async function openPayment() {
+    if (!SELLS_PLANS) return setPhase("idle");
     const url = await backend.aiCheckout(kept.plan, kept.period ?? period);
     if (!url) {
       setAccount(await backend.aiAccount());
@@ -207,7 +209,9 @@ export function useOpenWrenAi(proposedPeriod: AiPeriod = "month") {
     subscribe: () => during(openPayment),
     manageBilling: () => during(async () => backend.openLink(await backend.aiPortal())),
     /** Asks for the account again, after the service could not be reached. */
-    reload: load,
+    reload: () => load(),
+    /** Asks again, with the service looking up a plan that was just bought elsewhere. */
+    checkPlan: () => load(true),
     signOut: () => leave(backend.aiSignOut),
     signOutEverywhere: () => leave(backend.aiSignOutEverywhere),
     deleteAccount: () => leave(backend.aiDeleteAccount),

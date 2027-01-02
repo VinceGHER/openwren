@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The wren of design/openwren-logo.svg, kept inside the circle that every launcher shows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.154" android:scaleY="0.154" android:translateX="6.8" android:translateY="14.65">
+        <path android:pathData="M204,296L172,138" android:strokeColor="#FFFFFF" android:strokeWidth="46" android:strokeLineCap="round" />
+        <path android:fillColor="#FFFFFF" android:pathData="M152,306a114,90 0 1,0 228,0a114,90 0 1,0 -228,0Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M276,236a62,62 0 1,0 124,0a62,62 0 1,0 -124,0Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M388,212Q438,212 464,234Q430,238 392,248Z" />
+        <path android:pathData="M206,300Q262,362 334,296" android:strokeColor="@color/logo" android:strokeWidth="16" android:strokeLineCap="round" />
+        <path android:fillColor="@color/logo" android:pathData="M345,226a9,9 0 1,0 18,0a9,9 0 1,0 -18,0Z" />
+    </group>
+</vector>

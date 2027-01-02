@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { backend, errorText } from "../backend";
 import { Button, IconButton } from "../components/ui";
 import { useStore } from "../store";
+import { useBack } from "../lib/back";
 
 
 /**
@@ -16,6 +17,7 @@ export function SourceView({ id }: { id: number }) {
   const [error, setError] = useState("");
   const [part, setPart] = useState<"headers" | "all">("headers");
   const close = () => showSource(null);
+  useBack(true, close);
 
   useEffect(() => {
     let current = true;

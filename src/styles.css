@@ -2,6 +2,16 @@
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/nunito";
 
+/* Android. `touch:` is for fingers, on any size of screen; `phone:` only where one pane fits. */
+@custom-variant touch (&:where([data-touch] *));
+@custom-variant phone {
+  @media (width < 40rem) {
+    &:where([data-touch] *) {
+      @slot;
+    }
+  }
+}
+
 /* Design tokens. One accent, #256EF3, with a pale tint of it for fills; warm neutral greys. */
 :root {
   color-scheme: light;
@@ -194,6 +204,62 @@ button {
   border-left: 3px solid var(--border);
   padding-left: 10px;
   color: var(--text2);
+}
+
+/* On a phone a dialog is a page of its own: a frame around it would only cost room. */
+@media (width < 40rem) {
+  [data-touch] :has(> [role="dialog"][aria-modal="true"]) {
+    padding: 0;
+  }
+  [data-touch] [role="dialog"][aria-modal="true"] {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+/* A held finger opens a menu. It must not also select text or lift a link. */
+[data-touch] body {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+/* Pulled out from above the message list to check for new mail (lib/pull.ts moves it). */
+.pull-spinner {
+  position: absolute;
+  top: -44px;
+  left: 50%;
+  display: flex;
+  width: 40px;
+  height: 40px;
+  margin-left: -20px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--brand);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.16);
+  pointer-events: none;
+  visibility: hidden;
+}
+.pull-spinner[data-out] {
+  visibility: visible;
+}
+/* Visible until it is back in place. */
+.pull-spinner[data-glide] {
+  transition:
+    transform 200ms ease-out,
+    visibility 200ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pull-spinner[data-glide] {
+    transition: none;
+  }
 }
 
 /* Density (Settings → Appearance): vertical padding of message rows. */

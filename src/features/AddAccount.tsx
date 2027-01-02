@@ -4,6 +4,8 @@ import { backend, errorText } from "../backend";
 import { Button, Chip, IconButton, fieldBox, fieldCaption } from "../components/ui";
 import { isMicrosoftAddress, isOnThisComputer, isProtonAddress, protonBridge } from "../lib/servers";
 import { useStore } from "../store";
+import { useBack } from "../lib/back";
+import { DEVICE, isAndroid } from "../lib/device";
 import type { Provider, Security, ServerSettings } from "../types";
 
 type Kind = "imap" | "google" | "microsoft" | "proton";
@@ -62,7 +64,7 @@ export function ServerRow({
         {title}
         {optional && <span className="text-ink3"> (optional, needed to send mail)</span>}
       </label>
-      <div className="grid grid-cols-[1fr_80px_150px] gap-2">
+      <div className="grid grid-cols-[1fr_80px_150px] gap-2 phone:grid-cols-[80px_1fr] phone:*:first:col-span-2">
         <input id={id} value={value.host} placeholder={`${protocol}.company.com`} disabled={lockHost} className={fieldBox + (lockHost ? " bg-canvas text-ink2" : "")} autoComplete="off" onChange={(e) => onChange({ ...value, host: e.target.value, edited: true })} />
         <input aria-label={`${title} port`} inputMode="numeric" value={value.port} onChange={(e) => onChange({ ...value, port: e.target.value })} className={fieldBox} />
         <select
@@ -141,6 +143,7 @@ export function AddAccount() {
   const guided = kind === "google" || kind === "microsoft";
 
   const close = () => setDialog(null);
+  useBack(true, close);
 
   function changeKind(next: Kind) {
     setKind(next);
@@ -229,9 +232,12 @@ export function AddAccount() {
           <Chip on={kind === "microsoft"} onClick={() => changeKind("microsoft")}>
             Outlook
           </Chip>
-          <Chip on={kind === "proton"} onClick={() => changeKind("proton")}>
-            Proton Mail
-          </Chip>
+          {/* Proton Mail is read through its Bridge, a program for computers only. */}
+          {!isAndroid && (
+            <Chip on={kind === "proton"} onClick={() => changeKind("proton")}>
+              Proton Mail
+            </Chip>
+          )}
           <Chip on={kind === "imap"} onClick={() => changeKind("imap")}>
             IMAP
           </Chip>
@@ -240,7 +246,7 @@ export function AddAccount() {
         <label className={fieldCaption} htmlFor="aa-address">
           Email address
         </label>
-        <input id="aa-address" type="email" autoFocus autoComplete="off" value={address} placeholder="name@company.com" className={fieldBox} onChange={(e) => changeAddress(e.target.value)} />
+        <input id="aa-address" type="email" autoCapitalize="none" autoFocus autoComplete="off" value={address} placeholder="name@company.com" className={fieldBox} onChange={(e) => changeAddress(e.target.value)} />
 
         <div className={`mt-3 grid gap-3 ${guided ? "" : "grid-cols-2"}`}>
           {/* Gmail's password field sits below its instructions instead. Outlook has none. */}
@@ -319,10 +325,16 @@ export function AddAccount() {
         )}
         {kind === "imap" && isProtonAddress(address) && (
           <p className="mt-2 text-xs text-ink2">
-            Proton Mail is reached through Proton Mail Bridge.{" "}
-            <button type="button" className="text-brand underline" onClick={() => changeKind("proton")}>
-              Set it up with Bridge
-            </button>
+            {isAndroid ? (
+              "Proton Mail is reached through Proton Mail Bridge, which runs on computers only. OpenWren on a phone cannot read it."
+            ) : (
+              <>
+                Proton Mail is reached through Proton Mail Bridge.{" "}
+                <button type="button" className="text-brand underline" onClick={() => changeKind("proton")}>
+                  Set it up with Bridge
+                </button>
+              </>
+            )}
           </p>
         )}
         {kind === "imap" && isMicrosoftAddress(address) && (
@@ -352,8 +364,8 @@ export function AddAccount() {
           <>
             <ServerRow id="aa-in" title="Incoming server (IMAP)" protocol="imap" value={incoming} onChange={setIncoming} />
             <ServerRow id="aa-out" title="Outgoing server (SMTP)" optional protocol="smtp" value={outgoing} onChange={setOutgoing} />
-            {insecure && <p className="mt-2 text-xs text-danger">Without encryption your password and mail travel unprotected. OpenWren allows this only for a server on your own computer.</p>}
-            {local && <p className="mt-2 text-xs text-ink3">Not encrypted, but the connection stays on this computer.</p>}
+            {insecure && <p className="mt-2 text-xs text-danger">Without encryption your password and mail travel unprotected. OpenWren allows this only for a server on your own {DEVICE}.</p>}
+            {local && <p className="mt-2 text-xs text-ink3">Not encrypted, but the connection stays on this {DEVICE}.</p>}
             <p className="mt-3 text-xs text-ink3">
               The password is stored in your system's password store, not in OpenWren's files.
             </p>

@@ -2,13 +2,14 @@ import { IconClock, IconPaperclip, IconSend, IconTrash, IconX } from "@tabler/ic
 import { useEffect, useId, useRef, useState } from "react";
 import { backend, errorText } from "../backend";
 import { RichText } from "../components/RichText";
-import { Button, IconButton, Menu } from "../components/ui";
+import { BackButton, Button, IconButton, Menu } from "../components/ui";
 import { fileSize } from "../lib/search";
 import { signatureHtml, signatureShows } from "../lib/signature";
 import { useStore } from "../store";
 import type { Contact, Draft } from "../types";
 import { mod } from "../lib/keys";
-import { AttachButton, FileChip, SignatureSelect, useDraftSaving, useSignature } from "./composeParts";
+import { usePhone } from "../lib/device";
+import { AttachButton, DropHint, FileChip, SignatureSelect, useDraftSaving, useFileDrop, useSignature } from "./composeParts";
 import type { Editor } from "@tiptap/react";
 import { aiOn } from "../lib/ai";
 import { Assist, WriteButton } from "./ai/Assist";
@@ -193,6 +194,9 @@ export function Composer({ className }: { className: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [later, setLater] = useState("");
+  // A phone has no room for the time field beside Send: it appears once asked for.
+  const phone = usePhone();
+  const [timing, setTiming] = useState(false);
   const html = useRef(draft.html);
   // The model's help, when it is switched on: a draft from a note, a rewrite of selected text.
   const assist = useStore((s) => aiOn(s.settings, "write"));
@@ -208,7 +212,7 @@ export function Composer({ className }: { className: string }) {
 
   // ----- saving as a draft, automatically -----
   const snapshot = (): Draft => ({ ...draft, accountId, to, cc, bcc, subject, html: html.current, attachments: files, signatureId: chosenId, forwarded: draft.forwarded ? { ...draft.forwarded, items: forwarded } : undefined });
-  const { draftId, saved, touch, finish, resume, current } = useDraftSaving(draft.id, snapshot);
+  const { draftId, saved, touch, finish, resume, current, addLate } = useDraftSaving(draft.id, snapshot, addFiles);
   const edited =
     <T,>(set: (value: T) => void) =>
     (value: T) => {
@@ -218,6 +222,7 @@ export function Composer({ className }: { className: string }) {
 
   async function submit(sendAt?: number) {
     if (busy) return;
+    if (drop.adding) return setError("A file is still being attached. Send once it is listed.");
     if (![to, cc, bcc].some((v) => v.trim())) return setError("Add at least one recipient.");
     setError("");
     setBusy(true);
@@ -247,24 +252,35 @@ export function Composer({ className }: { className: string }) {
 
   async function attach() {
     try {
-      const picked = await backend.pickFiles();
-      setFiles((f) => [...f, ...picked.filter((p) => !f.includes(p))]);
-      touch();
+      addFiles(await backend.pickFiles());
     } catch (e) {
       setError(errorText(e));
     }
   }
+  function addFiles(paths: string[]) {
+    setError("");
+    setFiles((f) => [...f, ...paths.filter((p) => !f.includes(p))]);
+    touch();
+  }
+  const drop = useFileDrop(addFiles, setError, addLate);
 
   return (
     <section
-      className={`${className} flex flex-col px-5 py-4`}
+      className={`${className} relative flex flex-col px-5 py-4 phone:px-4 phone:pt-1`}
       aria-label="New message"
+      {...drop.target}
       onKeyDown={(e) => {
         if (mod(e) && e.key === "Enter") void submit();
       }}
     >
-      <div className="mb-1.5 flex items-center gap-2">
-        <Button variant="primary" onClick={() => void submit()}>
+      {drop.over && <DropHint />}
+      <div className="mb-1.5 flex items-center gap-2 phone:flex-wrap phone:gap-y-1">
+        {phone && (
+          <span className="-ml-3">
+            <BackButton />
+          </span>
+        )}
+        <Button variant="primary" className="phone:order-1" onClick={() => void submit()}>
           <IconSend size={18} />
           {busy ? "Sending…" : "Send"}
         </Button>
@@ -272,24 +288,25 @@ export function Composer({ className }: { className: string }) {
           label="Send later"
           button={
             <span className="flex items-center gap-1 px-1 text-[13px]">
-              <IconClock size={18} /> Send later
+              <IconClock size={18} /> {!phone && "Send later"}
             </span>
           }
           items={[
             { label: "Tomorrow at 8:00", onSelect: () => void submit(morning(null)) },
             { label: "Monday at 8:00", onSelect: () => void submit(morning(1)) },
+            ...(phone ? [{ label: "Choose a time…", onSelect: () => setTiming(true) }] : []),
           ]}
         />
-        <input
+        {(!phone || timing) && <input
           type="datetime-local"
           aria-label="Send at a chosen time"
           value={later}
           onChange={(e) => setLater(e.target.value)}
-          className="h-8 rounded-lg border border-edge bg-card px-2 text-[13px] text-ink2"
-        />
+          className="h-8 rounded-lg border border-edge bg-card px-2 text-[13px] text-ink2 phone:order-2 phone:h-10 phone:flex-1"
+        />}
         {later && (
           <Button
-            className="h-8"
+            className="h-8 phone:order-2"
             onClick={() => {
               const at = Math.floor(new Date(later).getTime() / 1000);
               if (at * 1000 <= Date.now()) setError("Choose a time in the future.");
@@ -300,7 +317,7 @@ export function Composer({ className }: { className: string }) {
           </Button>
         )}
         <span className="ml-auto text-xs text-ink3" role="status">
-          {saved ? "Draft saved" : ""}
+          {drop.adding ? "Attaching…" : saved ? "Draft saved" : ""}
         </span>
         <IconButton label="Discard draft" onClick={() => void discard()}>
           <IconTrash size={20} />

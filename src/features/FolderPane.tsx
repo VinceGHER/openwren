@@ -25,6 +25,8 @@ import { trialDaysLeft } from "../lib/ai";
 import { ALL_INBOXES, allInboxes, useStore } from "../store";
 import { planPrice } from "./ai/plans";
 import { DRAG_TYPE } from "./MessageList";
+import { SELLS_PLANS, isAndroid } from "../lib/device";
+import { useBack } from "../lib/back";
 import type { Folder, FolderRole, Progress } from "../types";
 
 const icons: Record<FolderRole, typeof IconInbox> = {
@@ -81,7 +83,7 @@ function FolderRow({ folder, label, pinned }: { folder: Folder; label?: string; 
           if (accountId !== folder.accountId) showToast("Messages can only be moved within their own account.");
           else void moveMessages(ids, { folderId: folder.id });
         }}
-        className={`flex w-full flex-none items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ${over ? "bg-soft text-ink" : selected ? "bg-sel text-ink" : "text-ink2 hover:bg-hover"}`}
+        className={`flex w-full flex-none items-center gap-2.5 rounded-lg px-2.5 py-1.5 touch:py-3 text-left ${over ? "bg-soft text-ink" : selected ? "bg-sel text-ink" : "text-ink2 hover:bg-hover"}`}
       >
         <Icon size={18} stroke={1.6} className="flex-none" />
         <span className="truncate">{label ?? folder.name}</span>
@@ -120,7 +122,7 @@ function AccountFolders({ address, folders }: { address: string; folders: Folder
         <FolderRow key={f.id} folder={f} />
       ))}
       {extra.length > 0 && !showAll && (
-        <button type="button" onClick={() => setOpen(!shown)} aria-expanded={shown} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-ink2 hover:bg-hover">
+        <button type="button" onClick={() => setOpen(!shown)} aria-expanded={shown} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] touch:py-3 text-left text-ink2 hover:bg-hover">
           <IconDots size={18} stroke={1.6} className="flex-none" />
           {shown ? "Less" : "More"}
         </button>
@@ -138,6 +140,8 @@ export function statusText(p: Progress | undefined): string {
       return "Checking folders…";
     case "headers":
       return `Syncing ${p.message}: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`;
+    case "checked":
+      return "Checking senders…";
     case "bodies":
       return `Downloading mail text: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`;
     case "idle":
@@ -186,7 +190,7 @@ function TrialNotice() {
         .aiAccount()
         .then((account) => {
           setEnds(account?.paid ? (account.trialEnds ?? null) : null);
-          setPrice(account?.plan && account.period ? planPrice(account.plan, account.period) : "");
+          setPrice(SELLS_PLANS && account?.plan && account.period ? planPrice(account.plan, account.period) : "");
         })
         .catch(() => {});
     ask();
@@ -198,7 +202,7 @@ function TrialNotice() {
     <button
       type="button"
       onClick={() => (void setSetting("ai_trial_notice", ends), setDialog("settings", "ai"), chosen())}
-      title="Your OpenWren AI trial ends within a day. Then your plan is charged. Cancel before then, under Manage billing, and nothing is charged."
+      title={`Your OpenWren AI trial ends within a day. Then your plan is charged.${SELLS_PLANS ? " Cancel before then, under Manage billing, and nothing is charged." : ""}`}
       className="mt-1 flex w-full flex-none items-start gap-2 rounded-lg bg-brand/10 px-2.5 py-2 text-left text-xs font-medium text-brand hover:bg-brand/15"
     >
       <IconSparkles size={16} stroke={1.8} className="mt-px flex-none" />
@@ -222,6 +226,7 @@ function SyncStatus() {
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [open]);
+  useBack(open !== null, () => setOpen(null));
   const all = accounts.flatMap((a) => (progress[a.id] ? [progress[a.id]] : []));
   const failed = all.find((p) => p.phase === "error");
   const busy = all.find((p) => p.phase !== "idle" && p.phase !== "error");
@@ -237,7 +242,7 @@ function SyncStatus() {
           const box = e.currentTarget.getBoundingClientRect();
           setOpen({ left: box.left, bottom: window.innerHeight - box.top + 4 });
         }}
-        title={`${text}. Click to see each account.`}
+        title={`${text}. ${isAndroid ? "Tap" : "Click"} to see each account.`}
         className={`flex w-full flex-none items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-hover mt-1 ${failed ? "text-danger" : "text-ink3"}`}
       >
         <Icon size={16} stroke={1.6} className={`flex-none ${busy && !failed ? "animate-spin" : ""}`} />
@@ -303,7 +308,7 @@ function RefreshButton() {
   const syncNow = useStore((s) => s.syncNow);
   const busy = useStore((s) => Object.values(s.progress).some((p) => p.phase !== "idle" && p.phase !== "error"));
   return (
-    <button type="button" aria-label="Check for new mail" title="Check for new mail (F9)" onClick={syncNow} className="rounded-lg p-1 text-ink3 hover:bg-hover hover:text-ink">
+    <button type="button" aria-label="Check for new mail" title="Check for new mail (F9)" onClick={syncNow} className="rounded-lg p-1 touch:p-2.5 text-ink3 hover:bg-hover hover:text-ink">
       <IconRefresh size={18} stroke={1.6} className={busy ? "animate-spin [animation-direction:reverse]" : ""} />
     </button>
   );
@@ -326,7 +331,7 @@ export function FolderPane({ width, onChoose = () => {} }: { width: number; onCh
         <span className="flex-none text-base text-ink">OpenWren</span>
         <div className="ml-auto flex min-w-0 flex-none items-center">
           <RefreshButton />
-          <button type="button" aria-label="Settings" title="Settings" onClick={() => (setDialog("settings"), onChoose())} className="rounded-lg p-1 text-ink3 hover:bg-hover hover:text-ink">
+          <button type="button" aria-label="Settings" title="Settings" onClick={() => (setDialog("settings"), onChoose())} className="rounded-lg p-1 touch:p-2.5 text-ink3 hover:bg-hover hover:text-ink">
             <IconSettings size={18} stroke={1.6} />
           </button>
         </div>

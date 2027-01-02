@@ -11,11 +11,21 @@ use crate::imap::{self, Session};
 use crate::model::Progress;
 use crate::parse;
 
+/// A message to tell the user about.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct NewMail {
+    pub id: i64,
+    pub from: String,
+    pub subject: String,
+}
+
 /// How the sync engine reports to the outside (the UI in the app, nothing in tests).
 pub trait Notifier: Send + Sync {
     fn progress(&self, progress: Progress);
-    /// New unread mail arrived in the inbox after the first sync: (sender, subject) each.
-    fn new_mail(&self, _account_id: i64, _mail: &[(String, String)]) {}
+    /// New unread mail arrived in the inbox after the first sync, newest first.
+    fn new_mail(&self, _account_id: i64, _mail: &[NewMail]) {}
+    /// The inbox is up to date: what was read or removed elsewhere is known.
+    fn inbox_checked(&self, _account_id: i64) {}
     /// Folders or messages of this account changed; lists should be re-read.
     fn changed(&self, account_id: i64);
 }
@@ -62,7 +72,17 @@ pub async fn sync_headers(db: &Db, session: &mut Session, account_id: i64, notif
             sync_bodies(db, session, account_id, NEWEST_FIRST, 0, notifier).await?;
         }
     }
+    // Every folder has been looked at. "bodies" does not say so: it is also reported right after the inbox.
+    report(notifier, account_id, "checked", 0, 0, "");
     Ok(())
+}
+
+/// Only the inbox, and no message text: what is needed to announce new mail while the app is
+/// closed. An account whose first sync has not come this far is left to the app.
+pub async fn check_inbox(db: &Db, session: &mut Session, account_id: i64, notifier: &dyn Notifier) -> Result<()> {
+    let inbox = db::folder_by_role(&db::lock(db), account_id, "inbox")?.filter(|(_, path)| path.eq_ignore_ascii_case("INBOX"));
+    let Some((id, path)) = inbox else { return Ok(()) };
+    sync_folder(db, session, account_id, id, &path, "Inbox", notifier).await
 }
 
 async fn sync_folder(db: &Db, session: &mut Session, account_id: i64, folder_id: i64, path: &str, name: &str, notifier: &dyn Notifier) -> Result<()> {
@@ -77,7 +97,6 @@ async fn sync_folder(db: &Db, session: &mut Session, account_id: i64, folder_id:
             db::get_setting(&conn, "focus_overrides")?.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
         (if is_inbox { db::list_rules(&conn)? } else { Vec::new() }, overrides, focused_inbox)
     };
-    let mut arrived: Vec<(String, String)> = Vec::new();
     let mut to_rule: Vec<(i64, parse::Header)> = Vec::new();
 
     // A changed UIDVALIDITY means the server renumbered everything: start over.
@@ -163,7 +182,7 @@ async fn sync_folder(db: &Db, session: &mut Session, account_id: i64, folder_id:
                 } else if is_inbox && unread && !local.is_empty() {
                     // With the Focused inbox off, every new message is announced.
                     if header.focused || !focused_inbox {
-                        arrived.push((header.from_name.clone(), header.subject.clone()));
+                        db::set_to_announce(&tx, id)?;
                     }
                     to_rule.push((id, header));
                 }
@@ -182,8 +201,14 @@ async fn sync_folder(db: &Db, session: &mut Session, account_id: i64, folder_id:
     for (id, header) in &to_rule {
         crate::rules::apply(db, &rules, account_id, *id, header, chrono::Utc::now().timestamp())?;
     }
-    if !arrived.is_empty() {
-        notifier.new_mail(account_id, &arrived);
+    if is_inbox {
+        // From the database, so that mail stored just before the app was ended is announced now.
+        let arrived = db::to_announce(&db::lock(db), account_id)?;
+        if !arrived.is_empty() {
+            notifier.new_mail(account_id, &arrived);
+        }
+        db::announced(&db::lock(db), account_id)?;
+        notifier.inbox_checked(account_id);
     }
     Ok(())
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="logo">#256EF3</color>
+    <!-- Behind the logo while the app starts: the canvas colour in src/styles.css. -->
+    <color name="canvas">#F6F6F3</color>
+</resources>

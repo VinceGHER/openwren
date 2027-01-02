@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui";
 import { fontChoice, fontStack } from "../lib/font";
 import { useStore } from "../store";
+import { isAndroid } from "../lib/device";
 
 /** Senders whose pictures are always shown, as kept in the "image_senders" setting. */
 export function imageSenders(setting: string | undefined): string[] {
@@ -158,7 +159,16 @@ export function HtmlBody({ html, note, sender, confirmed }: { html: string; note
     }
     const inner = frame.current?.contentDocument;
     if (!inner) return;
-    const measure = () => setHeight(inner.documentElement.scrollHeight);
+    const measure = () => {
+      // Newsletters are often laid out 600 pixels wide. On a phone they are made smaller to fit,
+      // as other mail apps do, but never too small to read: the rest is scrolled sideways.
+      if (isAndroid) {
+        inner.body.style.zoom = "";
+        const { scrollWidth, clientWidth } = inner.documentElement;
+        if (scrollWidth > clientWidth) inner.body.style.zoom = String(Math.max(0.5, clientWidth / scrollWidth));
+      }
+      setHeight(inner.documentElement.scrollHeight);
+    };
     measure();
     inner.querySelectorAll("img").forEach((i) => i.addEventListener("load", measure));
     // Links never navigate the frame; they open in the system browser.
@@ -175,9 +185,9 @@ export function HtmlBody({ html, note, sender, confirmed }: { html: string; note
   return (
     <div>
       {hasRemoteImages && !images && (
-        <div className="mb-2 flex items-center gap-3 rounded-[10px] bg-canvas px-3 py-1.5 text-[13px] text-ink2">
+        <div className="mb-2 flex items-center gap-3 phone:flex-wrap rounded-[10px] bg-canvas px-3 py-1.5 text-[13px] text-ink2">
           Images from the internet are hidden to protect your privacy.
-          <Button className="ml-auto h-7 flex-none" onClick={() => setOnce(true)}>
+          <Button className="ml-auto h-7 flex-none phone:ml-0" onClick={() => setOnce(true)}>
             Show images
           </Button>
           {address && confirmed && (

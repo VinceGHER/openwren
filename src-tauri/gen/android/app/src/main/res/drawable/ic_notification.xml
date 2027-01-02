@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The wren as a shape: Android colours it itself. Its eye and wing are holes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="330"
+    android:viewportHeight="330">
+    <group android:translateX="-141.5" android:translateY="-90.5">
+        <path android:pathData="M200,276L172,138" android:strokeColor="#FFFFFF" android:strokeWidth="46" android:strokeLineCap="round" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M276,236a62,62 0 1,0 124,0a62,62 0 1,0 -124,0ZM338,226a15,15 0 1,0 30,0a15,15 0 1,0 -30,0Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M388,212Q438,212 464,234Q430,238 392,248Z" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M152,306a114,90 0 1,0 228,0a114,90 0 1,0 -228,0ZM196,312Q264,388 344,308L326,290Q262,348 214,294Z" />
+    </group>
+</vector>

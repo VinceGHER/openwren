@@ -23,7 +23,7 @@ import {
 } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { backend, errorText } from "../backend";
-import { Avatar, Button, CategoryDot, IconButton, Marked, Menu, categories } from "../components/ui";
+import { Avatar, BackButton, Button, CategoryDot, IconButton, Marked, Menu, categories } from "../components/ui";
 import type { MenuItem } from "../components/ui";
 import { longTime, shortTime } from "../lib/dates";
 import { InlineReply } from "./InlineReply";
@@ -33,6 +33,7 @@ import { aiOn } from "../lib/ai";
 import { authProblem, cleanMail, nameProblem, senderConfirmed } from "../lib/privacy";
 import { fileSize } from "../lib/search";
 import { useStore } from "../store";
+import { DEVICE, isAndroid } from "../lib/device";
 import { Composer } from "./Composer";
 import { HtmlBody } from "./HtmlBody";
 import { messageMenu, moveItems, snoozeItems } from "./actions";
@@ -125,12 +126,12 @@ function Warning({ id, reasons }: { id: number; reasons: Reason[] }) {
   const blockSender = useStore((s) => s.blockSender);
   const [open, setOpen] = useState(false);
   const first = reasons[0].short;
-  const action = "flex-none rounded-md px-1.5 py-0.5 hover:bg-card/50";
+  const action = "flex-none rounded-md px-1.5 py-0.5 touch:py-2 hover:bg-card/50";
   return (
     <div className="mb-4 flex-none rounded-[10px] bg-warn px-3.5 py-2.5 text-on-warn" role="alert">
       <div className="flex items-center gap-2">
         <IconAlertTriangle size={17} className="flex-none" />
-        <span className="min-w-0 flex-1 truncate">{open ? "Be careful with this message" : reasons.length > 1 ? `${first}, and ${reasons.length - 1} more ${reasons.length === 2 ? "reason" : "reasons"}` : first}</span>
+        <span className="min-w-0 flex-1 truncate phone:whitespace-normal">{open ? "Be careful with this message" : reasons.length > 1 ? `${first}, and ${reasons.length - 1} more ${reasons.length === 2 ? "reason" : "reasons"}` : first}</span>
         <button type="button" className={action} aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Hide" : "Details"}
         </button>
@@ -162,7 +163,7 @@ function Unsubscribe({ sender, kind, to }: { sender: string; kind: "one-click" |
         ? `OpenWren sends an unsubscribe message from your address to ${to}.`
         : `The unsubscribe page at ${to} opens in your browser.`;
   return (
-    <div className="mb-3 flex items-center gap-3 rounded-[10px] bg-canvas px-3 py-1.5 text-[13px] text-ink2">
+    <div className="mb-3 flex items-center gap-3 rounded-[10px] bg-canvas px-3 py-1.5 text-[13px] text-ink2 phone:flex-wrap">
       {asking ? (
         <>
           <span>
@@ -227,7 +228,7 @@ export function ReadingPane() {
       <Centered>
         <IconMail size={36} stroke={1.25} />
         <p className="text-base text-ink">Add your first account</p>
-        <p>OpenWren keeps your mail on this computer and in sync with your mail server.</p>
+        <p>OpenWren keeps your mail on this {DEVICE} and in sync with your mail server.</p>
         <Button variant="primary" onClick={() => setDialog("add-account")}>
           Add account
         </Button>
@@ -249,7 +250,7 @@ export function ReadingPane() {
             <IconMailOpened size={18} /> Mark as read
           </Button>
         </div>
-        <p>Drag the selection onto a folder to move it.</p>
+        {!isAndroid && <p>Drag the selection onto a folder to move it.</p>}
       </Centered>
     );
   }
@@ -315,9 +316,10 @@ export function ReadingPane() {
 
   return (
     // Focusable, to take the keyboard from the message frame (see HtmlBody).
-    <section className={`${shell} flex flex-col px-7 pt-3 outline-none ${isDraft ? "pb-5" : ""}`} aria-label="Reading pane" tabIndex={-1}>
+    <section className={`${shell} flex flex-col px-7 pt-3 phone:px-4 phone:pt-0 outline-none ${isDraft ? "pb-5" : ""}`} aria-label="Reading pane" tabIndex={-1}>
       {/* The three everyday actions on the left; filing on the right; everything else under "More". */}
-      <div className="mb-2.5 -ml-1.5 flex flex-none items-center gap-0.5 text-ink2" role="toolbar" aria-label="Message actions">
+      <div className="mb-2.5 -ml-1.5 flex flex-none items-center gap-0.5 text-ink2 phone:sticky phone:top-0 phone:z-[1] phone:-mx-4 phone:gap-0 phone:border-b phone:border-edge phone:bg-card phone:px-1 phone:py-1" role="toolbar" aria-label="Message actions">
+        <BackButton />
         <IconButton label="Archive" onClick={() => void moveMessages([m.id], { role: "archive" })}>
           <IconArchive size={19} />
         </IconButton>
@@ -352,7 +354,7 @@ export function ReadingPane() {
         </div>
       </div>
 
-      <h1 className="selectable mb-3.5 flex items-center gap-2 text-[23px] leading-snug text-ink">
+      <h1 className="selectable mb-3.5 flex items-center gap-2 text-[23px] phone:text-[20px] leading-snug text-ink">
         <Marked text={m.subject || "(no subject)"} query={query} />
         {m.categories.map((c) => (
           <CategoryDot key={c} name={c} />
@@ -380,12 +382,13 @@ export function ReadingPane() {
               type="button"
               aria-current={t.id === m.id}
               onClick={() => t.id !== m.id && void selectMessage(t.id)}
-              className={`flex w-full items-baseline gap-2 rounded-lg px-2 py-1 text-left ${t.id === m.id ? "bg-sel" : "hover:bg-hover"}`}
+              className={`flex w-full items-baseline gap-2 rounded-lg px-2 py-1 touch:py-2.5 text-left ${t.id === m.id ? "bg-sel" : "hover:bg-hover"}`}
             >
-              <span className={`w-36 flex-none truncate ${t.unread ? "font-semibold" : ""}`}>{t.fromName}</span>
+              <span className={`w-36 phone:w-24 flex-none truncate ${t.unread ? "font-semibold" : ""}`}>{t.fromName}</span>
               <span className="min-w-0 flex-1 truncate text-ink2">{t.preview || t.subject}</span>
               <span className="flex-none text-xs text-ink3">
-                {t.folderName} · {shortTime(new Date(t.date * 1000), now)}
+                <span className="phone:hidden">{t.folderName} · </span>
+                {shortTime(new Date(t.date * 1000), now)}
               </span>
             </button>
           ))}
@@ -418,10 +421,12 @@ export function ReadingPane() {
         <div className="mb-4 flex flex-wrap gap-2">
           {m.attachments.map((a, i) => (
             // Clicking the name opens the file; the arrow offers to save it.
-            <div key={`${a.name}-${i}`} className="inline-flex items-center rounded-[10px] border border-edge text-ink2">
-              <button type="button" title={`Open ${a.name}`} onClick={() => openFile(i, a.name)} className="inline-flex items-center gap-2 rounded-l-[10px] py-2 pr-2 pl-3 hover:bg-hover">
-                <IconFileText size={18} />
-                {a.name} · {fileSize(a.size)}
+            <div key={`${a.name}-${i}`} className="inline-flex max-w-full items-center rounded-[10px] border border-edge text-ink2">
+              <button type="button" title={`Open ${a.name}`} onClick={() => openFile(i, a.name)} className="inline-flex items-center min-w-0 gap-2 rounded-l-[10px] py-2 pr-2 pl-3 hover:bg-hover">
+                <IconFileText size={18} className="flex-none" />
+                <span className="truncate">
+                  {a.name} · {fileSize(a.size)}
+                </span>
               </button>
               <Menu
                 label={`More for ${a.name}`}
@@ -447,7 +452,7 @@ export function ReadingPane() {
       {/* The reply box stays at the bottom of the pane while the message scrolls behind it. It
           brings the pane's bottom padding itself: it cannot stick inside the pane's own. */}
       {!isDraft && (
-        <div className="sticky bottom-0 -mx-7 mt-auto bg-card px-7 py-4">
+        <div className="sticky bottom-0 -mx-7 mt-auto bg-card px-7 py-4 phone:-mx-4 phone:px-4 phone:py-3">
           <InlineReply key={`reply-${m.id}`} m={m} warned={aiWarned} />
         </div>
       )}

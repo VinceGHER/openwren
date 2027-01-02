@@ -1,6 +1,6 @@
 import { searchMessages } from "../lib/search";
 import { neverSendList } from "../lib/ai";
-import type { Account, AiAnswer, AiRequestInput, AiSent, MessageSummary, Flags, Folder, FolderRole, LocalDraft, MessageDetail, Rule, SavedSignature, SignatureDefaults } from "../types";
+import type { Account, AiAnswer, AiRequestInput, AiSent, MessageSummary, Flags, Folder, FolderRole, LocalDraft, MessageDetail, Progress, Rule, SavedSignature, SignatureDefaults } from "../types";
 import type { Backend } from "./index";
 
 /**
@@ -22,6 +22,10 @@ const roles: [FolderRole, string][] = [
   ["junk", "Junk email"],
   ["archive", "Archive"],
 ];
+
+let report: (progress: Progress) => void = () => {};
+const syncFails = () => location.search.includes("syncerror");
+const signInFailed = (): Progress => ({ accountId: 2, phase: "error", done: 0, total: 0, message: "Could not sign in to imap.work.com: the password was not accepted." });
 
 type BareFolder = Omit<Folder, "unread">;
 const folders: BareFolder[] = accounts.flatMap((a) =>
@@ -348,7 +352,15 @@ export const sampleBackend: Backend = {
   removeAccount: async () => {
     throw desktopOnly("Removing accounts");
   },
-  syncNow: async () => {},
+  // Nothing to check here, but the interface shows a check at work. With ?syncerror one account fails.
+  syncNow: async () => {
+    for (const a of accounts) report({ accountId: a.id, phase: "folders", done: 0, total: 0, message: "" });
+    await new Promise((done) => setTimeout(done, 1500));
+    for (const a of accounts) {
+      if (syncFails() && a.id === 2) report(signInFailed());
+      else for (const phase of ["checked", "idle"] as const) report({ accountId: a.id, phase, done: 0, total: 0, message: "" });
+    }
+  },
 
   listFolders: async () => folders.map((f) => ({ ...f, unread: messages.filter((m) => m.folderId === f.id && m.unread).length })),
   listMessages: async (id, focused, limit, offset, only) =>
@@ -523,6 +535,7 @@ export const sampleBackend: Backend = {
     return headers.join("\r\n") + "\r\n\r\n" + (m.html ?? m.plain);
   },
   markReady: async () => {},
+  keepDroppedFile: async (name) => `/preview/${name}`,
   openPickedFile: async () => {},
   openAttachment: async () => {
     throw desktopOnly("Opening attachments");
@@ -658,9 +671,10 @@ export const sampleBackend: Backend = {
   },
   // The preview has no sync. Add ?syncerror to see one account fail and another at work.
   onProgress: (listener) => {
-    if (location.search.includes("syncerror")) {
+    report = listener;
+    if (syncFails()) {
       listener({ accountId: 1, phase: "idle", done: 0, total: 0, message: "" });
-      listener({ accountId: 2, phase: "error", done: 0, total: 0, message: "Could not sign in to imap.work.com: the password was not accepted." });
+      listener(signInFailed());
       listener({ accountId: 3, phase: "headers", done: 1200, total: 5400, message: "Inbox" });
     }
     return () => {};
@@ -674,6 +688,15 @@ export const sampleBackend: Backend = {
     return link;
   },
   onMailLink: () => () => {},
+  setBars: async () => {},
+  leave: async () => {},
+  askNotifications: async () => {},
+  // Add ?blocked to the address to see what Settings says when Android blocks notifications.
+  notificationsAllowed: async () => !location.search.includes("blocked"),
+  openNotificationSettings: async () => {},
+  takeOpenedMail: async () => null,
+  onOpenedMail: () => () => {},
+  onBack: () => () => {},
   // Add ?update to the address to see the notice in the preview.
   updateStatus: async () => (location.search.includes("update") ? { version: "9.9.9", notes: "Faster search and a new look for conversations.", how: "system", package: "deb" } : null),
   checkUpdate: async () => null,
